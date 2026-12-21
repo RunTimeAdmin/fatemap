@@ -1,4 +1,4 @@
-"""sfm command line. Exit codes: 0 clean, 1 shared fate, 2 could not complete, 3 partial."""
+"""fatemap command line. Exit codes: 0 clean, 1 shared fate, 2 could not complete, 3 partial."""
 
 from __future__ import annotations
 
@@ -33,15 +33,15 @@ def _parse_every(value: str) -> float:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="sfm", description="Find which of your Solana RPC providers would fail together.")
-    p.add_argument("--version", action="version", version=f"sfm {__version__}")
+    p = argparse.ArgumentParser(prog="fatemap", description="Find which of your Solana RPC providers would fail together.")
+    p.add_argument("--version", action="version", version=f"fatemap {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pr = sub.add_parser("probe", help="run all layers once")
     pr.add_argument("--config", required=True)
     pr.add_argument("--samples", type=int)
     pr.add_argument("--interval-ms", type=int)
-    pr.add_argument("--json", dest="json_out", help="write the snapshot here (default: sfm-snapshot-<time>.json)")
+    pr.add_argument("--json", dest="json_out", help="write the snapshot here (default: fatemap-snapshot-<time>.json)")
     pr.add_argument("--no-save", action="store_true", help="don't write a snapshot file")
     pr.add_argument("--show-hosts", action="store_true", help="show hostnames (private use only)")
     pr.add_argument("--geo", help="city lookup: off (default), ipapi (non-commercial, plain HTTP), or a local CSV path")
@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     wt = sub.add_parser("watch", help="repeat probes and print drift to the terminal (alerts are not part of the free CLI)")
     wt.add_argument("--config", required=True)
     wt.add_argument("--every", type=_parse_every, default=_parse_every("6h"))
-    wt.add_argument("--state-dir", default=".sfm")
+    wt.add_argument("--state-dir", default=".fatemap")
     wt.add_argument("--iterations", type=int, default=0, help="stop after N runs (0 = forever)")
     return p
 
@@ -83,7 +83,7 @@ def cmd_probe(args: argparse.Namespace, console: Console) -> int:
     snap = run_probe(cfg, progress=progress)
     render_terminal(snap, red, console, show_hosts=args.show_hosts)
     if not args.no_save:
-        out = args.json_out or f"sfm-snapshot-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
+        out = args.json_out or f"fatemap-snapshot-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
         snap_save(snap, out, red)
         console.print(f"Snapshot saved to {out}", style="dim")
     return exit_code(snap["endpoints"], snap["findings"], cfg.policy.fail_on)

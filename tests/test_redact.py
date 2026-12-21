@@ -4,10 +4,10 @@ import httpx
 import pytest
 
 from fakeworld import FakeWorld
-from sfm.config import parse_config
-from sfm.probe import run_probe
-from sfm.redact import Redactor, redact_url
-from sfm.report import render_html, render_json, render_markdown, render_terminal
+from fatemap.config import parse_config
+from fatemap.probe import run_probe
+from fatemap.redact import Redactor, redact_url
+from fatemap.report import render_html, render_json, render_markdown, render_terminal
 
 KEY = "sk_live_abcdef123456"
 PATHKEY = "a1b2c3d4e5f6g7h8"
@@ -78,7 +78,7 @@ def _no_secrets(text):
 
 def test_no_secret_in_any_output(keyed_world, tmp_path, capsys):
     from rich.console import Console
-    from sfm.snapshot import save
+    from fatemap.snapshot import save
     cfg, snap = keyed_world
     red = Redactor(cfg.secrets)
     for show in (False, True):

@@ -2,9 +2,9 @@ import itertools
 
 import httpx
 
-from sfm.config import Endpoint
-from sfm.identity import sample_identity
-from sfm.rpc import RpcClient
+from fatemap.config import Endpoint
+from fatemap.identity import sample_identity
+from fatemap.rpc import RpcClient
 
 
 def client(handler):

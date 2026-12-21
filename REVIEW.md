@@ -1,4 +1,4 @@
-# Review of BUILD12-21.md, and where v0.1 departs from it
+# Review of BUILD12-21.md (FateMap, formerly Shared Failure Map), and where v0.1 departs from it
 
 The plan is sound and buildable. The core trick (getIdentity, then getClusterNodes, then IP to ASN) holds up, and the fixtures built from the Dec 21 probe reproduce every finding in the doc. Below are the premises I re-tested, what broke, and what I changed. Each change is covered by a test.
 
@@ -32,9 +32,9 @@ With those rules, the Dec 21 scenario computes to **72/100** (the doc's mock-up 
 
 ## Smaller calls I made
 
-- Data files live in `src/sfm/data/` (not top-level `data/`) so `pip install` ships them.
-- `sfm diff` exits 1 when there's drift, 0 when not (the doc didn't define it).
-- `sfm watch` stays bare-bones in the Apache-2.0 repo: it prints drift to the terminal and keeps the last snapshot. Webhooks and alert integrations are deliberately left out; they belong to the paid tier.
+- Data files live in `src/fatemap/data/` (not top-level `data/`) so `pip install` ships them.
+- `fatemap diff` exits 1 when there's drift, 0 when not (the doc didn't define it).
+- `fatemap watch` stays bare-bones in the Apache-2.0 repo: it prints drift to the terminal and keeps the last snapshot. Webhooks and alert integrations are deliberately left out; they belong to the paid tier.
 - Output fails closed: if a configured secret survives into any rendered report or snapshot, the tool raises instead of writing it.
 - Ordinary URL path words like `/public` are not treated as secrets (an early version scrubbed "public" out of "publicnode").
 - The doc's label table says "four labels" but lists five. Cosmetic.

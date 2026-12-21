@@ -10,7 +10,7 @@ import yaml
 
 
 def _load_bundled(name: str) -> dict[str, Any]:
-    return yaml.safe_load(resources.files("sfm").joinpath("data", name).read_text()) or {}
+    return yaml.safe_load(resources.files("fatemap").joinpath("data", name).read_text()) or {}
 
 
 def load_cdn_data() -> dict[str, Any]:

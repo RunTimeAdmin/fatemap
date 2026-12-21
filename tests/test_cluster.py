@@ -1,9 +1,9 @@
 import httpx
 
 from fakeworld import CLUSTER, OFFICIAL_ID
-from sfm.cluster import ClusterIndex, fetch_cluster, split_host_port
-from sfm.config import Endpoint
-from sfm.rpc import RpcClient
+from fatemap.cluster import ClusterIndex, fetch_cluster, split_host_port
+from fatemap.config import Endpoint
+from fatemap.rpc import RpcClient
 
 
 def test_split_host_port():

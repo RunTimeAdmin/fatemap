@@ -3,9 +3,9 @@
 import httpx
 
 from fakeworld import OFFICIAL_ID, SHARED_ID, WORLD_CONFIG, FakeWorld
-from sfm.config import parse_config
-from sfm.graph import exit_code
-from sfm.probe import run_probe
+from fatemap.config import parse_config
+from fatemap.graph import exit_code
+from fatemap.probe import run_probe
 
 
 def probe(cfg_dict=WORLD_CONFIG):

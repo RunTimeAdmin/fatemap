@@ -4,9 +4,9 @@ import httpx
 import pytest
 import yaml
 
-import sfm.cli as cli
+import fatemap.cli as cli
 from fakeworld import WORLD_CONFIG, FakeWorld
-from sfm.probe import run_probe
+from fatemap.probe import run_probe
 
 
 @pytest.fixture
@@ -57,7 +57,7 @@ def test_probe_report_diff_roundtrip(tmp_path, fake_probe):
     s1 = tmp_path / "a.json"
     cli.main(["probe", "--config", cfg, "--json", str(s1), "--quiet"])
     data = json.loads(s1.read_text())
-    assert data["schema"] == "sfm.snapshot.v1"
+    assert data["schema"] == "fatemap.snapshot.v1"
     out = tmp_path / "r.html"
     assert cli.main(["report", "--snapshot", str(s1), "--format", "html", "--out", str(out)]) == 0
     assert "<table>" in out.read_text()
@@ -77,7 +77,7 @@ def test_ipapi_in_asn_sources_is_config_error(tmp_path):
 
 
 def test_yaml_bare_off_means_geo_off(tmp_path):
-    from sfm.config import load_config
+    from fatemap.config import load_config
     p = tmp_path / "e.yaml"
     p.write_text("version: 1\ndefaults:\n  geo: off\nendpoints:\n  - {name: a, url: https://a.test}\n")
     assert load_config(p).defaults.geo == "off"

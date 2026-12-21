@@ -9,7 +9,7 @@ from typing import Any
 from .graph import visibility
 from .redact import Redactor
 
-SCHEMA = "sfm.snapshot.v1"
+SCHEMA = "fatemap.snapshot.v1"
 
 
 def save(snapshot: dict[str, Any], path: str | Path, redactor: Redactor) -> None:

@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "shared-failure-map"
+name = "fatemap"
 version = "0.1.0"
 description = "Find which of your 'independent' Solana RPC providers would fail together."
 readme = "README.md"
@@ -19,14 +19,14 @@ dependencies = [
 dev = ["pytest>=8", "respx>=0.21"]
 
 [project.scripts]
-sfm = "sfm.cli:main"
+fatemap = "fatemap.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-sfm = ["data/*.yaml"]
+fatemap = ["data/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["live: hits real public endpoints; skipped unless SFM_LIVE=1"]
+markers = ["live: hits real public endpoints; skipped unless FATEMAP_LIVE=1"]

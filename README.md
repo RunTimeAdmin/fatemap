@@ -1,8 +1,10 @@
-# Shared Failure Map (`sfm`)
+# FateMap
+
+*A shared-failure map for Solana RPC.*
 
 You pay three RPC vendors and call it redundancy. But which machine actually answers each endpoint, and whose network is it sitting in?
 
-`sfm` asks every endpoint which node is answering (`getIdentity`), finds that node in Solana's public node list (`getClusterNodes`), and maps the addresses to hosting networks. Then it tells you which of your "independent" providers would fail together.
+`fatemap` asks every endpoint which node is answering (`getIdentity`), finds that node in Solana's public node list (`getClusterNodes`), and maps the addresses to hosting networks. Then it tells you which of your "independent" providers would fail together.
 
 On August 12, 2026, a routing failure at one hosting network (TeraSwitch, AS20326) took 28.83% of staked SOL offline for about 33 minutes. If your RPC providers all lean on one network like that, you want to know before the next one.
 
@@ -11,22 +13,22 @@ On August 12, 2026, a routing failure at one hosting network (TeraSwitch, AS2032
 ```bash
 pip install .            # Python 3.11+
 # or
-docker build -t sfm . && docker run --rm -v "$PWD:/work" sfm probe --config endpoints.yaml
+docker build -t fatemap . && docker run --rm -v "$PWD:/work" fatemap probe --config endpoints.yaml
 ```
 
 ## Use
 
 ```bash
 cp endpoints.example.yaml endpoints.yaml     # put keys in env vars, not in the file
-sfm probe --config endpoints.yaml --samples 20
-sfm report --snapshot sfm-snapshot-*.json --format md --out report.md
-sfm diff old.json new.json
-sfm watch --config endpoints.yaml --every 6h   # prints drift to the terminal
+fatemap probe --config endpoints.yaml --samples 20
+fatemap report --snapshot fatemap-snapshot-*.json --format md --out report.md
+fatemap diff old.json new.json
+fatemap watch --config endpoints.yaml --every 6h   # prints drift to the terminal
 ```
 
 ### City lookups (off by default)
 
-`sfm` finds networks (ASNs) with RIPEstat and Team Cymru. City-level geolocation is **off** unless you turn it on, so the shared-metro check is skipped by default:
+`fatemap` finds networks (ASNs) with RIPEstat and Team Cymru. City-level geolocation is **off** unless you turn it on, so the shared-metro check is skipped by default:
 
 - `--geo path/to/geo.csv` (or `defaults.geo: path`): a local file, rows of `network,city,country`, e.g. `208.91.111.0/24,Pittsburgh,US`. Nothing leaves your machine. Longest prefix wins.
 - `--geo ipapi`: uses ip-api.com. Its free tier is **non-commercial only**, plain HTTP (the IPs go out unencrypted) and limited to 45 requests a minute. Fine for a personal check; don't use it for commercial work without a paid ip-api plan.
@@ -48,7 +50,7 @@ IN PLAIN ENGLISH
   - 20% of pocket's traffic goes to a node your primary (publicnode) also uses.
   - official runs on AS20326 (TeraSwitch Networks), the network behind the 2026-08-12 incident.
 
-Redundancy score: 72 / 100  (sfm v0.1 heuristic; weights not yet validated)
+Redundancy score: 72 / 100  (fatemap v0.1 heuristic; weights not yet validated)
   -8     shared backend node (largest overlap 20%)
   -10    dependency on a network with a known past incident
   -10.5  could not see behind 70% of endpoint traffic
@@ -70,7 +72,7 @@ Start at 100 and subtract:
 - up to **40** for a shared backend node, scaled by overlap (sum of the smaller share for each shared node);
 - **25** for a shared network (ASN) through *different* nodes or through front doors (CDN or gateway);
 - **10** for backends in one metro but different networks (approximate; only when a city lookup is on);
-- **10** for depending on a network with a past incident (`src/sfm/data/incidents.yaml`);
+- **10** for depending on a network with a past incident (`src/fatemap/data/incidents.yaml`);
 - up to **15** for what we couldn't see (average hidden share of traffic).
 
 Floor at 0. The deductions are printed next to the score. Weights are untested guesses until real teams use it. See [REVIEW.md](REVIEW.md) for why these differ slightly from the original build plan.
@@ -108,7 +110,7 @@ Scheduled monitoring with alerts (Slack, Discord, PagerDuty, webhooks), multi-re
 ```bash
 pip install -e ".[dev]"
 pytest                      # offline: fixtures + a mock internet
-SFM_LIVE=1 pytest -m live   # hits real public endpoints
+FATEMAP_LIVE=1 pytest -m live   # hits real public endpoints
 ```
 
 ## License

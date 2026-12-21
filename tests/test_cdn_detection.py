@@ -1,5 +1,5 @@
-from sfm.datafiles import load_cdn_data
-from sfm.dnsinfo import detect_cdn, is_synthetic, resolve_host
+from fatemap.datafiles import load_cdn_data
+from fatemap.dnsinfo import detect_cdn, is_synthetic, resolve_host
 from fakeworld import FakeWorld
 
 CDN = load_cdn_data()

@@ -139,7 +139,7 @@ def run_probe(
         analysis = analyze(records, incidents, failover, cfg.policy.count_front_door)
 
         return {
-            "schema": "sfm.snapshot.v1",
+            "schema": "fatemap.snapshot.v1",
             "tool_version": __version__,
             "started_at": started.isoformat().replace("+00:00", "Z"),
             "finished_at": now().isoformat().replace("+00:00", "Z"),

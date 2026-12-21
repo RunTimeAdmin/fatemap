@@ -325,7 +325,7 @@ def analyze(
 
     return {
         "findings": findings,
-        "score": {"value": round(value), "max": 100, "heuristic": "sfm v0.1", "deductions": deductions},
+        "score": {"value": round(value), "max": 100, "heuristic": "fatemap v0.1", "deductions": deductions},
         "failover": failover_out,
         "largest_shared_group": largest,
         "summary": summary_lines(endpoints, findings, failover_out, largest),

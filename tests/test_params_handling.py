@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 
-from sfm.config import Endpoint
-from sfm.rpc import RpcClient, build_payload
+from fatemap.config import Endpoint
+from fatemap.rpc import RpcClient, build_payload
 
 
 def test_no_params_omits_field():

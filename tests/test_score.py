@@ -1,4 +1,4 @@
-from sfm.graph import analyze, exit_code
+from fatemap.graph import analyze, exit_code
 
 INC = {20326: [{"asn": 20326, "name": "TeraSwitch", "date": "2026-08-12", "summary": "routing failure"}]}
 

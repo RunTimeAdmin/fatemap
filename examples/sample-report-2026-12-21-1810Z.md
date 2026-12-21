@@ -1,8 +1,8 @@
-# Shared Failure Map report
+# FateMap report
 
 Probed 2026-12-21T18:10:19.462309Z from cloud build box. 20 identity samples per endpoint.
 
-**Redundancy score: 76 / 100** (sfm v0.1 heuristic, weights not yet validated)
+**Redundancy score: 76 / 100** (fatemap v0.1 heuristic, weights not yet validated)
 
 - −8: shared backend node (largest overlap 20%)
 - −10: dependency on a network with a known past incident

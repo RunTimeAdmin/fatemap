@@ -61,7 +61,7 @@ def _err_cell(ep: dict) -> str:
 def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None = None, show_hosts: bool = False) -> None:
     console = console or Console()
     s = redactor.deep(shareable(snapshot, show_hosts))
-    table = Table(title="Shared Failure Map", show_lines=False)
+    table = Table(title="FateMap", show_lines=False)
     table.add_column("Endpoint")
     if show_hosts:
         table.add_column("Host")
@@ -106,7 +106,7 @@ def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None 
 
 def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False) -> str:
     s = redactor.deep(shareable(snapshot, show_hosts))
-    out = ["# Shared Failure Map report", ""]
+    out = ["# FateMap report", ""]
     out.append(f"Probed {s.get('started_at')} from {s.get('probe_location') or 'one location (unlabelled)'}. "
                f"{s['settings']['samples']} identity samples per endpoint.")
     out.append("")
@@ -181,7 +181,7 @@ def render_html(snapshot: dict, redactor: Redactor, show_hosts: bool = False) ->
     if in_table:
         body.append("</table>")
     page = (
-        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Shared Failure Map report</title>"
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>FateMap report</title>"
         "<style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#1d1d1f}"
         "table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{border:1px solid #ddd;padding:.35rem .5rem;text-align:left}"
         "th{background:#f4f4f5}li{margin:.25rem 0}code{background:#f4f4f5;padding:0 .2rem}</style></head><body>"

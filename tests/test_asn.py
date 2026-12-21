@@ -1,7 +1,7 @@
 import httpx
 
 from fakeworld import FakeWorld
-from sfm.asn import AsnResolver, _cymru_origin_name, combine
+from fatemap.asn import AsnResolver, _cymru_origin_name, combine
 
 
 def test_cymru_names():
