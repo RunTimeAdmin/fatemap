@@ -71,13 +71,21 @@ def test_validator_identity_leaves_the_front_door_evidence_standing():
     inc = next(f for f in found(res, "incident_network") if f["endpoints"] == ["helius"])
     assert inc["level"] == "STRONG" and "(TeraSwitch) through its front door," in inc["detail"]
     assert res["score"]["value"] == 65  # as on the day
+    how = "(official: front door + backend; helius: front door)"
+    assert f"100% of official's samples depend on a network your primary (helius) also depends on {how}." in res["summary"]
+    assert "2 of your 2 endpoints depend on AS20326 (AS20326 org) (helius: front door; official: front door + backend)." \
+        in res["summary"]
+    assert "helius's front door is on AS20326 (TeraSwitch), the network behind the 2026-08-12 incident." in res["summary"]
+    assert "official runs on AS20326 (TeraSwitch), the network behind the 2026-08-12 incident." in res["summary"]
+    assert not any("helius runs on" in x for x in res["summary"])
 
 
 def test_validator_address_alone_is_only_a_hint():
     res = analyze([validator_ep(front=[1]), official()], INC, {"primary": "helius", "backups": ["official"]})
     [shared] = found(res, "shared_asn")
     assert shared["level"] == "INFERRED" and "helius: only through the staked validator it names" in shared["detail"]
-    assert res["failover"]["backups"][0]["asn_share"] == 0
+    assert res["failover"]["backups"][0]["asn_share"] == 0 and res["failover"]["backups"][0]["asn_via"] == {}
+    assert any(x.startswith("helius may depend on AS20326") for x in res["summary"])
     assert "shared network" not in str(res["score"]["deductions"])
     assert not found(res, "front_differs")
 

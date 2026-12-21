@@ -113,6 +113,12 @@ def asn_deps(ep: dict, count_front: bool) -> dict[int, list[dict]]:
     return deps
 
 
+def reached_by(roles: list[dict]) -> str:
+    """How an endpoint depends on a network, in the words the findings use. '' = only a validator's address."""
+    seen = {"front door" if r["role"] == "front" else "backend" for r in roles if not r.get("validator")}
+    return " + ".join(x for x in ("front door", "backend") if x in seen)
+
+
 # ---------------------------------------------------------------- analysis
 
 
@@ -151,7 +157,11 @@ def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
     asn_complete is False when part of either side is hidden, so asn_share is only a lower bound.
     """
     p_ids = {i for view in _views(primary) for i in view}
-    p_asns = {a for a, roles in asn_deps(primary, count_front).items() if not all(r.get("validator") for r in roles)}
+    p_deps, b_deps = asn_deps(primary, count_front), asn_deps(backup, count_front)
+    p_asns = {a for a, roles in p_deps.items() if reached_by(roles)}
+    both = [a for a in p_asns if reached_by(b_deps.get(a, []))]
+    how = {side["name"]: reached_by([r for a in both for r in deps[a]]) for side, deps in ((backup, b_deps), (primary, p_deps))} \
+        if both else {}
     node_share = sum(i["share"] for i in backup.get("identities", []) if i["identity"] in p_ids)
     fd_b = (backup.get("front_door") or {}).get("asns", []) if count_front else []
     if any(a in p_asns for a in fd_b):
@@ -169,6 +179,7 @@ def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
             "cross_asn_share": round(sum(i["share"] for i in cross if i["identity"] in p_ids
                                          or (not is_validator(i) and (i.get("backend") or {}).get("asn") in p_asns)), 4)
             if cross else None,
+            "asn_via": how,  # endpoint name -> "front door", "backend" or both
             "checked": primary.get("status") == "ok" and backup.get("status") == "ok",
             "asn_complete": asn_share >= 1.0 or visibility(primary) == visibility(backup) == "VISIBLE"}
 
@@ -344,6 +355,7 @@ def analyze(
             for inc in incidents[asn]:
                 labels = {r.get("label") for r in roles}
                 level = "CONFIRMED" if "CONFIRMED" in labels else "INFERRED" if labels == {"INFERRED"} else "STRONG"
+                how = reached_by(roles)
                 named = any(r.get("validator") for r in roles)
                 roles = [r for r in roles if not r.get("validator")]
                 share = sum(r["share"] for r in roles if r["role"] == "backend")
@@ -361,6 +373,7 @@ def analyze(
                     "endpoints": [e["name"]],
                     "asn": asn,
                     "incident": inc,
+                    "via": how,
                     "detail": f"{e['name']} depends on AS{asn} ({inc.get('name')}) {' and '.join(via)}, "
                               f"the network behind the {inc.get('date')} incident: {inc.get('summary', '').strip()}",
                 })
@@ -544,6 +557,13 @@ def _validator_findings(e: dict) -> list[dict]:
             for i in e.get("identities", []) if is_validator(i)]
 
 
+def _how(by_name: dict[str, str] | None) -> str:
+    """Spell out who depends how, when a front door is all we can show for one of them."""
+    if not by_name or "front door" not in by_name.values():
+        return ""
+    return " (" + "; ".join(f"{n}: {h or 'a hint only'}" for n, h in by_name.items()) + ")"
+
+
 def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | None, largest: dict | None) -> list[str]:
     lines = []
     if failover:
@@ -555,7 +575,7 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
                              f"({failover['primary']}) also uses.")
             elif b["asn_share"] > 0:
                 lines.append(f"{pct(b['asn_share'])} of {b['name']}'s samples depend on a network your primary "
-                             f"({failover['primary']}) also depends on.")
+                             f"({failover['primary']}) also depends on{_how(b.get('asn_via'))}.")
             if b.get("cross_node_share"):
                 lines.append(f"{pct(b['cross_node_share'])} of {b['name']}'s batched answers came from a node your primary "
                              f"({failover['primary']}) also uses.")
@@ -575,9 +595,12 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
         if f["type"] == "shared_node" and f["level"] == "CONFIRMED" and not failover:
             lines.append(f"{' and '.join(f['endpoints'])} share backend node {short(f['identity'])}.")
         if f["type"] == "shared_asn" and f["level"] in STRONG_LEVELS:
-            lines.append(f"{len(f['endpoints'])} of your {len(endpoints)} endpoints depend on AS{f['asn']} ({f['org']}).")
+            lines.append(f"{len(f['endpoints'])} of your {len(endpoints)} endpoints depend on AS{f['asn']} ({f['org']})"
+                         f"{_how({n: reached_by(r) for n, r in f['roles'].items()})}.")
         if f["type"] == "incident_network":
-            lines.append(f"{f['endpoints'][0]} runs on AS{f['asn']} ({f['incident'].get('name')}), "
+            name, net = f["endpoints"][0], f"AS{f['asn']} ({f['incident'].get('name')})"
+            lines.append((f"{name} may depend on {net}, " if f["level"] == "INFERRED" else
+                          f"{name}'s front door is on {net}, " if f["via"] == "front door" else f"{name} runs on {net}, ") +
                          f"the network behind the {f['incident'].get('date')} incident.")
     unknown = [e["name"] for e in endpoints if visibility(e) == "UNKNOWN"]
     no_list = any(f["type"] == "no_node_list" for f in findings)
