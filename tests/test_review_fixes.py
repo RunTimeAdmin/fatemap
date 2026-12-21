@@ -207,7 +207,7 @@ def test_f2_small_slot_lag_ignored():
 
 
 def test_f5_unused_methods_not_allowed():
-    assert ALLOWED_METHODS == {"getIdentity", "getVersion", "getSlot", "getClusterNodes", "minimumLedgerSlot"}
+    assert ALLOWED_METHODS == {"getIdentity", "getVersion", "getSlot", "getClusterNodes", "minimumLedgerSlot", "getVoteAccounts"}
 
 
 # --- F1 -----------------------------------------------------------------------

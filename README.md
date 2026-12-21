@@ -78,11 +78,13 @@ In between the `getIdentity` samples, FateMap asks two more questions:
 | Result | What it means |
 |---|---|
 | `differs` | The batches or the single read came from different nodes than plain `getIdentity` shows, by more than luck explains. You get a STRONG finding that names the nodes and their networks. Don't read that endpoint's `getIdentity` shares as where your calls go. |
-| `no_difference` | No difference seen. Good sign, not proof. |
+| `no_difference` | No difference seen, and the report says so. Good sign, not proof: a provider that always gives the same fixed answer passes too. |
 | `too_few` | Not enough answers to tell. Raise `--samples`. |
 | `unavailable` | The provider refuses batches (Pocket does). Reported as "couldn't check", never as a pass. |
 
 Nodes found only by the cross-check are located like any other. If two endpoints name the same one, that's a shared node, and it counts toward the score and the exit code. If two endpoints share an identity but the cross-check on one of them is answered by other nodes, the finding drops from CONFIRMED to INFERRED. It still costs points and still exits 1, because a node in common is worth a look. If two endpoints only share a fingerprint, that's an INFERRED hint and doesn't affect the score: two nodes built from one snapshot can match.
+
+**When the answer is a validator.** A provider can put a fixed name on every `getIdentity` answer. On Dec 21, 2026, a keyed Helius endpoint named Helius's own validator every time: `HEL1US…`, about 16 million SOL staked. Validators and RPC nodes are usually separate machines, so FateMap reads the staked validators from `getVoteAccounts` and flags an endpoint that names one of them on every answer. Its address is only a hint (INFERRED) about where your calls go. The front door's network doesn't rely on it.
 
 ## Labels
 
@@ -123,7 +125,7 @@ That has a cost: small samples can't see small changes. In simulation, 20 sample
 ## Privacy and safety
 
 - **Self-hosted only.** Your endpoint list never leaves your machine.
-- **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`, `minimumLedgerSlot`. No transactions, no wallets, no keys asked for.
+- **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`, `getVoteAccounts`, `minimumLedgerSlot`. No transactions, no wallets, no keys asked for.
 - **Third parties see IP addresses and hostnames, never URLs or keys.** RIPEstat, Team Cymru (over DNS-over-HTTPS) and Cloudflare/Google DoH receive the IPs and hostnames being looked up. Set `dns: system` to keep hostnames on your own resolver. ip-api is contacted only if you opt in with `--geo ipapi`.
 - **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value of 4 characters or more pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output.
 - Shareable reports show endpoint **names**, not hosts, unless you pass `--show-hosts`. Vendor IP addresses (front-door DNS answers, backend gossip IPs) stay in, because they are the evidence.

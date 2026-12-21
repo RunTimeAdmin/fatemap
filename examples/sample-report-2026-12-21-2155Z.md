@@ -39,6 +39,7 @@ Probed 2026-12-21T21:55:15.774074Z from one location (unlabelled). 20 identity s
 - **[INFERRED]** publicnode sent header x-pn-region: ash. A vendor hint, not proof.
 - **[INFERRED]** publicnode sent header x-pn-datacenter: ash1. A vendor hint, not proof.
 - **[INFERRED]** pocket returned mixed software versions (4.4.1, 4.5.0): a pool of different nodes.
+- **[INFO]** official's cross-check found no difference: 8 batched calls and 8 single reads fit the nodes getIdentity shows. A good sign, not proof.
 - **[INFO]** pocket's front door is in AS24940 but its backends are in AS3269, AS3292, AS29066, AS395201. Front-door networks are not backend networks.
 - **[OPAQUE]** 2r1F… (100% of publicnode) is not in the public node list; its hosting network is unknown.
 - **[OPAQUE]** publicnode is behind a CDN (Cloudflare); origin hidden. The CDN's network is not the host.

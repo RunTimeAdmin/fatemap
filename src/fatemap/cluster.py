@@ -67,3 +67,22 @@ def fetch_cluster(clients: list[RpcClient], preferred: str | None = None) -> Clu
             return ClusterIndex(source=c.endpoint.name, nodes=nodes)
         errors.append(f"{c.endpoint.name}: {r.error_message or ('empty node list' if r.ok else r.http_status)}")
     return ClusterIndex(error="; ".join(errors) or "no endpoints")
+
+
+def fetch_stakes(clients: list[RpcClient], preferred: str | None = None) -> dict[str, float] | None:
+    """Identity -> active stake in SOL, for every staked validator. None if no endpoint would say.
+
+    An RPC provider that answers getIdentity with a staked validator's key every time may not be
+    telling us which node served the call: on 2026-12-21 Helius named its own validator, 16 million SOL staked.
+    """
+    for c in sorted(clients, key=lambda c: 0 if c.endpoint.name == preferred else 1):
+        r = c.call("getVoteAccounts")
+        if not r.ok or not isinstance(r.result, dict):
+            continue
+        stakes: dict[str, float] = {}
+        for v in [*(r.result.get("current") or []), *(r.result.get("delinquent") or [])]:
+            who, lamports = (v.get("nodePubkey"), v.get("activatedStake")) if isinstance(v, dict) else (None, None)
+            if isinstance(who, str) and isinstance(lamports, int) and lamports > 0:
+                stakes[who] = stakes.get(who, 0.0) + lamports / 1e9
+        return stakes
+    return None

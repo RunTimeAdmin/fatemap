@@ -11,7 +11,7 @@ import httpx
 
 from . import __version__
 from .asn import AsnResolver
-from .cluster import fetch_cluster
+from .cluster import fetch_cluster, fetch_stakes
 from .config import Config
 from .crosscheck import CrossChecker
 from .datafiles import load_cdn_data, load_incidents
@@ -93,6 +93,8 @@ def run_probe(
         ok_clients = [clients[r["name"]] for r in records if r["status"] == "ok"]
         progress("fetching getClusterNodes")
         cluster = fetch_cluster(ok_clients, d.cluster_source)
+        progress("fetching the list of staked validators")
+        stakes = fetch_stakes(ok_clients, d.cluster_source) or {}
 
         # Layer 3a/3b: front doors
         for r in records:
@@ -117,6 +119,10 @@ def run_probe(
         # Layer 2 + 3d: backends
         for r in records:
             front_ips = set(r["front_door"]["dns_a"])
+            # One staked validator, every time, looks like a fixed answer. In a rotating pool a member that also
+            # votes is more likely a real node (Pocket has one), so those are left alone.
+            named = {i["identity"] for i in [*r["identities"], *((r["cross_check"] or {}).get("nodes", []))]}
+            fixed = named & stakes.keys() if len(named) == 1 else set()
             for ident in [*r["identities"], *((r["cross_check"] or {}).get("nodes", []))]:
                 node = cluster.lookup(ident["identity"]) if cluster.nodes else None
                 if node is None:
@@ -140,6 +146,10 @@ def run_probe(
                     ident["location_label"] = "CONFIRMED"  # DNS address == advertised gossip address
                 else:
                     ident["location_label"] = info["label"]  # STRONG, or INFERRED on source disagreement
+                if ident["identity"] in fixed:
+                    ident["validator_stake_sol"] = round(stakes[ident["identity"]])
+                    if ident.get("location_label") == "STRONG":
+                        ident["location_label"] = "INFERRED"  # where the validator is, not where your calls go
 
         for r in records:
             r.pop("_headers", None)

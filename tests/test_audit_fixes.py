@@ -468,8 +468,8 @@ def test_edge_headers_are_not_origin_clues():
 
 
 @pytest.mark.parametrize("bad, msg", [
-    ({"endpoints": [X, X]}, "duplicate"), ({"failover": {"primary": "nope"}}, "not an endpoint name"),
-    ({"defaults": {"cluster_source": "nope"}}, "not an endpoint name")])
+    ({"endpoints": [X, X]}, "duplicate"), ({"failover": {"primary": "nope"}}, "your endpoints are x"),
+    ({"defaults": {"cluster_source": "nope"}}, "not one of your endpoints")])
 def test_config_cross_references(bad, msg):
     with pytest.raises(ConfigError, match=msg):
         parse_config({**config(X), **bad})

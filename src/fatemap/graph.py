@@ -49,6 +49,11 @@ def cross_nodes(ep: dict) -> list[dict]:
     return (ep.get("cross_check") or {}).get("nodes", [])
 
 
+def is_validator(ident: dict) -> bool:
+    """The endpoint names this one staked validator every time (see probe.py), so it may be a fixed answer."""
+    return bool(ident.get("validator_stake_sol"))
+
+
 def _views(ep: dict) -> list[dict[str, float]]:
     """Who answers, by how we asked: plain getIdentity first, then batched."""
     return [v for v in ({i["identity"]: i["share"] for i in ep.get("identities", [])},
@@ -82,7 +87,8 @@ def asn_deps(ep: dict, count_front: bool) -> dict[int, list[dict]]:
             if b.get("asn"):
                 deps.setdefault(b["asn"], []).append(
                     {"role": "backend", "identity": ident["identity"], "share": ident["share"],
-                     "label": ident.get("location_label", "STRONG")}
+                     "label": ident.get("location_label", "STRONG"),
+                     **({"validator": True} if is_validator(ident) else {})}
                 )
         known = {i["identity"] for i in ep.get("identities", [])}
         for ident in cross_nodes(ep):
@@ -90,7 +96,8 @@ def asn_deps(ep: dict, count_front: bool) -> dict[int, list[dict]]:
             if b.get("asn") and ident["identity"] not in known:
                 deps.setdefault(b["asn"], []).append(
                     {"role": "cross_check", "identity": ident["identity"], "share": ident["share"],
-                     "label": ident.get("location_label", "STRONG")}
+                     "label": ident.get("location_label", "STRONG"),
+                     **({"validator": True} if is_validator(ident) else {})}
                 )
     fd = ep.get("front_door") or {}
     if count_front:
@@ -144,7 +151,7 @@ def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
     asn_complete is False when part of either side is hidden, so asn_share is only a lower bound.
     """
     p_ids = {i for view in _views(primary) for i in view}
-    p_asns = set(asn_deps(primary, count_front))
+    p_asns = {a for a, roles in asn_deps(primary, count_front).items() if not all(r.get("validator") for r in roles)}
     node_share = sum(i["share"] for i in backup.get("identities", []) if i["identity"] in p_ids)
     fd_b = (backup.get("front_door") or {}).get("asns", []) if count_front else []
     if any(a in p_asns for a in fd_b):
@@ -153,14 +160,15 @@ def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
         asn_share = sum(
             i["share"] for i in backup.get("identities", [])
             # The same node is on the same network, even when we can't see which one.
-            if i["identity"] in p_ids or (i.get("backend") or {}).get("asn") in p_asns
+            if i["identity"] in p_ids or (not is_validator(i) and (i.get("backend") or {}).get("asn") in p_asns)
         )
     cross = cross_nodes(backup)
     return {"node_share": round(node_share, 4), "asn_share": round(asn_share, 4),
             # Same two questions, asked of the backup's batched answers. None = the cross-check got none.
             "cross_node_share": round(sum(i["share"] for i in cross if i["identity"] in p_ids), 4) if cross else None,
             "cross_asn_share": round(sum(i["share"] for i in cross if i["identity"] in p_ids
-                                         or (i.get("backend") or {}).get("asn") in p_asns), 4) if cross else None,
+                                         or (not is_validator(i) and (i.get("backend") or {}).get("asn") in p_asns)), 4)
+            if cross else None,
             "checked": primary.get("status") == "ok" and backup.get("status") == "ok",
             "asn_complete": asn_share >= 1.0 or visibility(primary) == visibility(backup) == "VISIBLE"}
 
@@ -270,12 +278,16 @@ def analyze(
             if any(r["role"] == "front" for r in roles):
                 cdn = any(r.get("cdn") for r in roles if r["role"] == "front")
                 kinds.append("front door (CDN)" if cdn else "front door")
+            named = any(r.get("validator") for r in roles)
+            roles = [r for r in roles if not r.get("validator")]
             back = sum(r["share"] for r in roles if r["role"] == "backend")
             if back:
                 kinds.append(f"backend {pct(back)} of samples")
             cross = sum(r["share"] for r in roles if r["role"] == "cross_check")
             if cross:
                 kinds.append(f"backend {pct(cross)} of batched calls")
+            if named and not kinds:
+                kinds.append("only through the staked validator it names")
             parts.append(f"{n}: {' + '.join(kinds)}")
         findings.append({
             "level": level,
@@ -332,6 +344,8 @@ def analyze(
             for inc in incidents[asn]:
                 labels = {r.get("label") for r in roles}
                 level = "CONFIRMED" if "CONFIRMED" in labels else "INFERRED" if labels == {"INFERRED"} else "STRONG"
+                named = any(r.get("validator") for r in roles)
+                roles = [r for r in roles if not r.get("validator")]
                 share = sum(r["share"] for r in roles if r["role"] == "backend")
                 via = [f"for {pct(min(share, 1.0))} of samples"] if share else []
                 if any(r["role"] == "front" for r in roles) and share < 1.0:
@@ -339,6 +353,8 @@ def analyze(
                 cross = sum(r["share"] for r in roles if r["role"] == "cross_check")
                 if cross:
                     via.append(f"for {pct(cross)} of batched calls")
+                if named and not via:
+                    via.append("only through the staked validator it names")
                 findings.append({
                     "level": level,
                     "type": "incident_network",
@@ -378,8 +394,17 @@ def analyze(
                              "detail": f"{short(i['identity'])} ({pct(i['share'])} of {e['name']}) is not in the public node list; "
                                        f"its hosting network is unknown."})
         findings += _cross_check_findings(e)
+        findings += _validator_findings(e)
+        pool = {i["identity"]: i for i in [*e.get("identities", []), *cross_nodes(e)]}.values()
+        homes = {None if is_validator(i) else (i.get("backend") or {}).get("asn") for i in pool}
+        if len(pool) > 1 and len(homes) == 1 and None not in homes:
+            asn = next(iter(homes))
+            findings.append({"level": "INFO", "type": "single_network_pool", "endpoints": [e["name"]], "asn": asn,
+                             "detail": f"All {len(pool)} nodes we saw behind {e['name']} are in AS{asn} "
+                                       f"({asn_org.get(asn) or 'unknown org'}). The pool covers you if one machine dies, "
+                                       f"not if that network does."})
         fd = e.get("front_door") or {}
-        back_asns = {(i.get("backend") or {}).get("asn") for i in e.get("identities", [])} - {None}
+        back_asns = {(i.get("backend") or {}).get("asn") for i in e.get("identities", []) if not is_validator(i)} - {None}
         if fd.get("asns") and back_asns and not set(fd["asns"]) & back_asns:
             findings.append({"level": "INFO", "type": "front_differs", "endpoints": [e["name"]],
                              "detail": f"{e['name']}'s front door is in AS{', AS'.join(map(str, fd['asns']))} but its backends "
@@ -495,7 +520,20 @@ def _cross_check_findings(e: dict) -> list[dict]:
         why = f"batched calls failed: {why}" if status == "unavailable" else "too few answers to tell; raise --samples"
         return [{"level": "UNKNOWN", "type": "cross_check_incomplete", "endpoints": [name],
                  "detail": f"Couldn't check whether {name}'s other calls reach the nodes that answer getIdentity ({why})."}]
+    if status == "no_difference":
+        return [{"level": "INFO", "type": "cross_check_agrees", "endpoints": [name],
+                 "detail": f"{name}'s cross-check found no difference: {cc.get('batched_answers', 0)} batched calls and "
+                           f"{cc.get('single_reads', 0)} single reads fit the nodes getIdentity shows. A good sign, not proof."}]
     return []
+
+
+def _validator_findings(e: dict) -> list[dict]:
+    return [{"level": "INFERRED", "type": "validator_identity", "endpoints": [e["name"]], "identity": i["identity"],
+             "detail": f"{e['name']} answers getIdentity as {short(i['identity'])} every time. That key is a staked validator "
+                       f"({i['validator_stake_sol']:,} SOL). Validators and RPC nodes are usually separate machines, so this "
+                       f"may be a fixed answer and not the node serving you. Its address shows where the validator is. "
+                       f"The cross-check can't rule this out: a fixed answer always agrees with itself."}
+            for i in e.get("identities", []) if is_validator(i)]
 
 
 def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | None, largest: dict | None) -> list[str]:
@@ -516,6 +554,10 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
     for f in findings:
         if f["type"] == "serving_node_differs":
             lines.append(f"{f['endpoints'][0]} served the other calls we checked from different nodes than the ones getIdentity shows.")
+        if f["type"] == "validator_identity":
+            lines.append(f"{f['endpoints'][0]} names the same staked validator every time, so we may not be seeing the node that serves you.")
+        if f["type"] == "single_network_pool":
+            lines.append(f"{f['endpoints'][0]} is a pool, but every node we saw is in one network, AS{f['asn']}.")
         if f["type"] == "shared_node" and f.get("doubted_by_cross_check"):
             lines.append(f"{' and '.join(f['endpoints'])} returned the same node identity, but it did not turn up in "
                          f"{' or '.join(f['doubted_by_cross_check'])}'s cross-check. Treat it as a lead, not a shared node."

@@ -80,6 +80,7 @@ class FakeWorld:
         self.pocket_versions = itertools.cycle(["4.5.0", "4.4.1", "4.5.1"])
         self.pn_iter = itertools.cycle([PN_A, PN_B])
         self.pn_reads = itertools.cycle([PN_A, PN_B])
+        self.stakes: dict[str, int] = {}  # identity -> lamports
         self.requests: list[httpx.Request] = []
         self.rpc_payloads: list[dict] = []
 
@@ -129,6 +130,9 @@ class FakeWorld:
             return rpc_ok(rid, SLOTS[next(self.pn_reads) if identity == SHARED_ID else identity], headers)
         if method == "getClusterNodes":
             return rpc_ok(rid, CLUSTER, headers)
+        if method == "getVoteAccounts":
+            votes = [{"nodePubkey": k, "activatedStake": v} for k, v in self.stakes.items()]
+            return rpc_ok(rid, {"current": votes, "delinquent": []}, headers)
         return rpc_err(rid, -32601, "Method not found")
 
     # -- DoH ---------------------------------------------------------------
