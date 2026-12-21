@@ -37,6 +37,11 @@ def _txt(answers: list[dict] | None) -> list[str]:
     return out
 
 
+def _prefix_len(fields: list[str]) -> int:
+    length = fields[1].rpartition("/")[2] if len(fields) > 1 else ""
+    return int(length) if length.isdigit() else -1
+
+
 def _parse_ipapi_as(value: str | None) -> int | None:
     if not value or not value.upper().startswith("AS"):
         return None
@@ -50,7 +55,7 @@ class GeoFile:
 
     def __init__(self, path: str | Path):
         self.rows: list[tuple[ipaddress._BaseNetwork, str, str]] = []
-        with open(path, newline="") as fh:
+        with open(path, newline="", encoding="utf-8-sig") as fh:
             for line_no, row in enumerate(csv.reader(fh), 1):
                 if not row or row[0].strip().startswith("#") or row[0].strip().lower() == "network":
                     continue
@@ -101,7 +106,7 @@ class AsnResolver:
             asns = [int(a) for a in data.get("asns") or []]
             if not asns:
                 return None
-            return {"asn": asns[0], "prefix": data.get("prefix")}
+            return {"asn": asns[0], "origins": asns, "prefix": data.get("prefix")}
         except (httpx.HTTPError, ValueError, TypeError):
             self._err("ripestat")
             return None
@@ -123,12 +128,14 @@ class AsnResolver:
         if not recs:
             self._err("cymru_doh")
             return None
-        fields = [f.strip() for f in recs[0].split("|")]
+        # One record per covering prefix; the longest one is the route in use.
+        fields = max(([f.strip() for f in r.split("|")] for r in recs), key=_prefix_len)
         try:
-            asn = int(fields[0].split()[0])
+            asns = [int(a) for a in fields[0].split()]
+            asn = asns[0]
         except (ValueError, IndexError):
             return None
-        return {"asn": asn, "prefix": fields[1] if len(fields) > 1 else None,
+        return {"asn": asn, "origins": asns, "prefix": fields[1] if len(fields) > 1 else None,
                 "country": fields[2] if len(fields) > 2 else None}
 
     def _cymru_name(self, asn: int) -> str | None:
@@ -197,9 +204,9 @@ class AsnResolver:
 
 
 def combine(ip: str, per_source: dict[str, dict[str, Any]], org_name_fn=None) -> dict[str, Any]:
-    """Merge per-source answers. Disagreement on ASN downgrades the label to INFERRED."""
+    """Merge per-source answers. Disagreement on ASN, or a prefix announced by several ASNs, is INFERRED."""
     asns = {name: rec.get("asn") for name, rec in per_source.items() if rec.get("asn")}  # geo_file has none
-    distinct = sorted(set(asns.values()))
+    distinct = sorted({a for rec in per_source.values() if rec.get("asn") for a in rec.get("origins") or [rec["asn"]]})
     asn = None
     for pref in ("ripestat", "cymru_doh", "ipapi"):
         if pref in asns:
@@ -223,7 +230,9 @@ def combine(ip: str, per_source: dict[str, dict[str, Any]], org_name_fn=None) ->
         "asn": asn,
         "prefix": prefix,
         "org": org,
-        "country": geo.get("country") or (per_source.get("cymru_doh") or {}).get("country"),
+        "country": geo.get("country"),
+        # Where the address block is registered. Often not where the server is.
+        "registry_country": (per_source.get("cymru_doh") or {}).get("country"),
         "region": geo.get("region"),
         "city": geo.get("city"),
         "hosting": geo.get("hosting"),

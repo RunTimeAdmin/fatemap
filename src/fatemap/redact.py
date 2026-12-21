@@ -56,9 +56,12 @@ def redact_url(url: str) -> str:
 
 
 class Redactor:
+    MIN_LEN = 4
+
     def __init__(self, secrets: list[str] | None = None, extra_headers: list[str] | None = None, enabled: bool = True):
         self.enabled = enabled
-        self.secrets = sorted({s for s in (secrets or []) if s}, key=len, reverse=True)
+        # Shorter values match ordinary text: a header value of "1" used to turn the schema into "v***".
+        self.secrets = sorted({s for s in (secrets or []) if len(s) >= self.MIN_LEN}, key=len, reverse=True)
         self.sensitive_headers = SENSITIVE_HEADERS | {h.lower() for h in (extra_headers or [])}
 
     def text(self, value: str) -> str:
@@ -99,8 +102,6 @@ class Redactor:
             return out
         return obj
 
-    MIN_CHECK_LEN = 4  # shorter values would match ordinary text everywhere
-
     def _forms(self, secret: str) -> set[str]:
         """Every way a secret can appear in our outputs: raw, JSON-escaped, HTML-escaped."""
         return {
@@ -115,7 +116,7 @@ class Redactor:
         if not self.enabled:
             return
         for s in self.secrets:
-            if len(s) >= self.MIN_CHECK_LEN and any(f in rendered for f in self._forms(s)):
+            if any(f in rendered for f in self._forms(s)):
                 raise RuntimeError("redaction failure: a configured secret survived into output")
 
     def _assert_clean_obj(self, obj: Any) -> None:

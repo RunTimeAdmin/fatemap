@@ -52,9 +52,10 @@ def sample_identity(
         if i and interval_ms:
             sleep(interval_ms / 1000)
         r = client.call("getIdentity")  # no params: the safe form
-        if r.ok and isinstance(r.result, dict) and r.result.get("identity"):
+        identity = r.result.get("identity") if r.ok and isinstance(r.result, dict) else None
+        if identity and isinstance(identity, str):
             consecutive_fail = 0
-            taken.append(IdentitySample(r.result["identity"], r.latency_ms, r.http_status))
+            taken.append(IdentitySample(identity, r.latency_ms, r.http_status))
             if not headers:
                 headers = dict(r.headers)
             continue

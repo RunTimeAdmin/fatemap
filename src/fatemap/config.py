@@ -12,8 +12,9 @@ import re
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 
+import httpx
 import yaml
 
 ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -102,6 +103,10 @@ def _looks_like_key(seg: str) -> bool:
     return len(seg) >= 8 and any(c.isdigit() for c in seg) and any(c.isalpha() for c in seg)
 
 
+# Ordinary Solana RPC options. Masking their values would blank words like 'confirmed' everywhere.
+_PLAIN_PARAMS = {"commitment", "encoding", "network", "cluster", "chain"}
+
+
 def _url_secrets(url: str) -> list[str]:
     """Parts of a URL that may hold a key: path beyond '/', query, userinfo."""
     parts = urlsplit(url)
@@ -112,14 +117,15 @@ def _url_secrets(url: str) -> list[str]:
     if parts.query:
         out.append(parts.query)
         for pair in parts.query.split("&"):
-            _, _, val = pair.partition("=")
-            if len(val) >= 4:
+            param, _, val = pair.partition("=")
+            if len(val) >= 4 and param.lower() not in _PLAIN_PARAMS:
                 out.append(val)
     if parts.username:
         out.append(parts.username)
     if parts.password:
         out.append(parts.password)
-    return out
+    # A provider may echo the decoded key.
+    return [form for s in out for form in (s, unquote(s), unquote_plus(s))]
 
 
 def resolve_geo(value: str, base_dir: Path) -> str:
@@ -209,8 +215,13 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
             raise ConfigError(f"endpoints[{i}]: duplicate name {name!r}")
         seen.add(name)
         url = _expand(str(raw["url"]), secrets, f"endpoints[{name}].url")
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
+        try:
+            parts = urlsplit(url)
+            valid = parts.scheme in ("http", "https") and bool(parts.hostname) and parts.port != 0
+            httpx.URL(url)
+        except (ValueError, httpx.InvalidURL):  # don't chain or quote it: the message can hold the key
+            valid = False
+        if not valid:
             raise ConfigError(f"endpoints[{name}]: url must be http(s)://host/...")
         secrets.extend(_url_secrets(url))
         headers: dict[str, str] = {}
@@ -222,6 +233,8 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
             headers[str(hk)] = val
             if val:
                 secrets.append(val)
+                # "Bearer <token>": a provider may echo the token without the scheme.
+                secrets.extend(tok for tok in val.split()[1:] if len(tok) >= 8)
         endpoints.append(Endpoint(name=name, url=url, headers=headers))
 
     if defaults.geo in (False, None):  # YAML reads a bare `off` as false
@@ -263,11 +276,14 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
 def load_config(path: str | Path) -> Config:
     p = Path(path)
     try:
-        text = p.read_text()
-    except OSError as exc:
+        text = p.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"cannot read config {p}: {exc}") from exc
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        raise ConfigError(f"invalid YAML in {p}: {exc}") from exc
+        # PyYAML's message quotes the offending line, which may hold a key.
+        mark = getattr(exc, "problem_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        raise ConfigError(f"invalid YAML in {p}{where}") from None
     return parse_config(data, base_dir=p.parent)

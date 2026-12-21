@@ -7,11 +7,9 @@ asns:
   20940: Akamai
   16625: Akamai
   32787: Akamai (Prolexic)
-  60068: CDN77 / DataCamp
   22822: Edgio (Limelight)
   19551: Imperva Incapsula
   30148: Sucuri
-  199524: G-Core Labs
 
 # Clouds that run BOTH a CDN and ordinary servers. An IP here is only treated
 # as a CDN front when a header or CNAME also says CDN; otherwise it may be the
@@ -22,6 +20,8 @@ mixed_asns:
   15169: Google
   396982: Google Cloud
   8075: Microsoft (Azure / Front Door)
+  60068: DataCamp (CDN77 and server hosting; Solana nodes run here)
+  199524: G-Core Labs (CDN and server hosting; Solana nodes run here)
 
 # CNAME suffixes that indicate a CDN front.
 cname_suffixes:

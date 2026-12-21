@@ -74,9 +74,14 @@ def asn_deps(ep: dict, count_front: bool) -> dict[int, list[dict]]:
                 )
     fd = ep.get("front_door") or {}
     if count_front:
+        labels: dict[int, set] = {}
+        for info in fd.get("asn_info", []):
+            labels.setdefault(info.get("asn"), set()).add(info.get("label"))
         for asn in fd.get("asns", []):
+            # INFERRED only when no address in this network has agreeing sources.
+            label = "INFERRED" if labels.get(asn) == {"INFERRED"} else "STRONG"
             deps.setdefault(asn, []).append(
-                {"role": "front", "cdn": bool(fd.get("cdn_front")), "share": 1.0, "label": "STRONG"}
+                {"role": "front", "cdn": bool(fd.get("cdn_front")), "share": 1.0, "label": label}
             )
     return deps
 
@@ -92,7 +97,10 @@ def node_overlap(a: dict, b: dict) -> tuple[float, list[str]]:
 
 
 def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
-    """Share of the backup's traffic that depends on something the primary also depends on."""
+    """Share of the backup's getIdentity answers that depend on something the primary also depends on.
+
+    asn_complete is False when part of either side is hidden, so asn_share is only a lower bound.
+    """
     p_ids = {i["identity"] for i in primary.get("identities", [])}
     p_asns = set(asn_deps(primary, count_front))
     node_share = sum(i["share"] for i in backup.get("identities", []) if i["identity"] in p_ids)
@@ -102,9 +110,12 @@ def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
     else:
         asn_share = sum(
             i["share"] for i in backup.get("identities", [])
-            if (i.get("backend") or {}).get("asn") in p_asns
+            # The same node is on the same network, even when we can't see which one.
+            if i["identity"] in p_ids or (i.get("backend") or {}).get("asn") in p_asns
         )
-    return {"node_share": round(node_share, 4), "asn_share": round(asn_share, 4)}
+    return {"node_share": round(node_share, 4), "asn_share": round(asn_share, 4),
+            "checked": primary.get("status") == "ok" and backup.get("status") == "ok",
+            "asn_complete": asn_share >= 1.0 or visibility(primary) == visibility(backup) == "VISIBLE"}
 
 
 def analyze(
@@ -136,7 +147,7 @@ def analyze(
             "identity": ident,
             "shares": {n: round(s, 4) for n, s in eps},
             "detail": f"{', '.join(names)} are answered by the same node identity {short(ident)} "
-                      f"(share of samples: {shares}). Same identity key means the same node, "
+                      f"(share of getIdentity samples: {shares}). Same identity key means the same node, "
                       f"or one operator's fleet sharing a key.",
         })
     for a, b in combinations(ok_eps, 2):
@@ -175,10 +186,12 @@ def analyze(
         only_same_node = all(t[0] == "backend" for t in tokens) and len(tokens) == 1
         if only_same_node:
             continue
-        level = "STRONG"
-        if any(r.get("label") == "INFERRED" for roles in members.values() for r in roles):
-            level = "INFERRED"
-        names = sorted(members)
+        # Judge the strong evidence by itself, so one uncertain endpoint can't
+        # downgrade a network that two others clearly share.
+        strong = [n for n, roles in members.items() if any(r.get("label") != "INFERRED" for r in roles)]
+        level = "STRONG" if len(strong) >= 2 else "INFERRED"
+        names = sorted(strong if level == "STRONG" else members)
+        unsure = sorted(set(members) - set(names))
         org = asn_org.get(asn) or "unknown org"
         parts = []
         for n in names:
@@ -198,7 +211,8 @@ def analyze(
             "asn": asn,
             "org": org,
             "roles": {n: members[n] for n in names},
-            "detail": f"AS{asn} ({org}) is a dependency of {len(names)} endpoints. " + "; ".join(parts) + ".",
+            "detail": f"AS{asn} ({org}) is a dependency of {len(names)} endpoints. " + "; ".join(parts) + "."
+                      + (f" Possibly also {', '.join(unsure)} (sources disagree on the network)." if unsure else ""),
         })
         if level in STRONG_LEVELS:
             shared_asn_found = True
@@ -211,9 +225,10 @@ def analyze(
     for e in ok_eps:
         for i in e.get("identities", []):
             b = i.get("backend") or {}
-            if b.get("city") and b.get("country"):
-                metro_groups.setdefault((b["city"], b["country"]), {}).setdefault(e["name"], set()).add(i["identity"])
+            if b.get("city"):
+                metro_groups.setdefault((b["city"], b.get("country") or ""), {}).setdefault(e["name"], set()).add(i["identity"])
     for (city, country), members in sorted(metro_groups.items()):
+        metro = f"{city}, {country}" if country else city
         names = sorted(members)
         new_pairs = [
             (a, b) for a, b in combinations(names, 2)
@@ -228,8 +243,8 @@ def analyze(
             "level": "INFERRED",
             "type": "shared_metro",
             "endpoints": sorted(names),
-            "metro": f"{city}, {country}",
-            "detail": f"Backends of {', '.join(sorted(names))} geolocate to {city}, {country} in different networks. "
+            "metro": metro,
+            "detail": f"Backends of {', '.join(sorted(names))} geolocate to {metro} in different networks. "
                       f"City data is approximate; same city is not the same building.",
         })
 
@@ -243,20 +258,26 @@ def analyze(
                 continue  # a CDN front sitting in an incident ASN is not this case
             incident_hit = True
             for inc in incidents[asn]:
-                level = "CONFIRMED" if any(r.get("label") == "CONFIRMED" for r in roles) else "STRONG"
-                share = sum(r["share"] for r in roles if r["role"] == "backend") or 1.0
+                labels = {r.get("label") for r in roles}
+                level = "CONFIRMED" if "CONFIRMED" in labels else "INFERRED" if labels == {"INFERRED"} else "STRONG"
+                share = sum(r["share"] for r in roles if r["role"] == "backend")
+                via = [f"for {pct(min(share, 1.0))} of samples"] if share else []
+                if any(r["role"] == "front" for r in roles) and share < 1.0:
+                    via.append("through its front door")
                 findings.append({
                     "level": level,
                     "type": "incident_network",
                     "endpoints": [e["name"]],
                     "asn": asn,
                     "incident": inc,
-                    "detail": f"{e['name']} depends on AS{asn} ({inc.get('name')}) for {pct(min(share, 1.0))} of samples, "
+                    "detail": f"{e['name']} depends on AS{asn} ({inc.get('name')}) {' and '.join(via)}, "
                               f"the network behind the {inc.get('date')} incident: {inc.get('summary', '').strip()}",
                 })
 
     # 5. Visibility findings and inferred clues.
     for e in endpoints:
+        for flag in (e.get("front_door") or {}).get("dns_flags", []):
+            findings.append({"level": "INFO", "type": "dns_flag", "endpoints": [e["name"]], "detail": f"{e['name']}: {flag}."})
         vis = visibility(e)
         if vis == "UNKNOWN":
             err = (e.get("errors") or [{}])[0]
@@ -264,7 +285,18 @@ def analyze(
             findings.append({"level": "UNKNOWN", "type": "unreachable", "endpoints": [e["name"]],
                              "detail": f"{e['name']} refused or failed every request ({why}). Add your own key to test it."})
             continue
-        hidden = [i for i in e.get("identities", []) if not i.get("in_cluster")]
+        attempted, answered = e.get("samples_attempted") or 0, e.get("samples") or 0
+        if attempted > answered:
+            err = (e.get("errors") or [{}])[0]
+            why = err.get("message") or f"HTTP {err.get('http_status')}"
+            findings.append({"level": "UNKNOWN", "type": "failed_samples", "endpoints": [e["name"]],
+                             "detail": f"{e['name']} answered only {answered} of {attempted} getIdentity calls ({why}). "
+                                       f"Its shares are based on those {answered}; treat them as rough."})
+        if any(i.get("in_cluster", False) is None for i in e.get("identities", [])):
+            findings.append({"level": "UNKNOWN", "type": "no_node_list", "endpoints": [e["name"]],
+                             "detail": f"No endpoint returned the public node list, so {e['name']}'s nodes could not be "
+                                       f"located. Add an endpoint that allows getClusterNodes."})
+        hidden = [i for i in e.get("identities", []) if i.get("in_cluster", False) is False]
         for i in hidden:
             findings.append({"level": "OPAQUE", "type": "hidden_node", "endpoints": [e["name"]],
                              "identity": i["identity"],
@@ -330,7 +362,7 @@ def analyze(
         blind = sum(1 - visible_share(e) for e in endpoints) / len(endpoints)
         if blind > 0:
             deductions.append({"points": round(W_BLIND * blind, 1),
-                               "reason": f"could not see behind {pct(blind)} of endpoint traffic"})
+                               "reason": f"could not see behind {pct(blind)} of samples"})
     value = max(0.0, 100.0 - sum(d["points"] for d in deductions))
 
     return {
@@ -347,10 +379,10 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
     if failover:
         for b in failover["backups"]:
             if b["node_share"] > 0:
-                lines.append(f"{pct(b['node_share'])} of {b['name']}'s traffic goes to a node your primary "
+                lines.append(f"{pct(b['node_share'])} of {b['name']}'s getIdentity answers came from a node your primary "
                              f"({failover['primary']}) also uses.")
             elif b["asn_share"] > 0:
-                lines.append(f"{pct(b['asn_share'])} of {b['name']}'s traffic depends on a network your primary "
+                lines.append(f"{pct(b['asn_share'])} of {b['name']}'s samples depend on a network your primary "
                              f"({failover['primary']}) also depends on.")
     for f in findings:
         if f["type"] == "shared_node" and not failover:
@@ -361,9 +393,12 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
             lines.append(f"{f['endpoints'][0]} runs on AS{f['asn']} ({f['incident'].get('name')}), "
                          f"the network behind the {f['incident'].get('date')} incident.")
     unknown = [e["name"] for e in endpoints if visibility(e) == "UNKNOWN"]
-    opaque = [e["name"] for e in endpoints if visibility(e) == "OPAQUE"]
+    no_list = any(f["type"] == "no_node_list" for f in findings)
+    opaque = [] if no_list else [e["name"] for e in endpoints if visibility(e) == "OPAQUE"]
     if unknown:
         lines.append(f"{len(unknown)} endpoint{'s' if len(unknown) > 1 else ''} could not be checked: {', '.join(unknown)}.")
+    if no_list:
+        lines.append("No endpoint returned the public node list, so no node could be located.")
     if opaque:
         lines.append(f"{len(opaque)} endpoint{'s hide their' if len(opaque) > 1 else ' hides its'} backend: {', '.join(opaque)}.")
     if largest and len(largest["endpoints"]) >= 2:

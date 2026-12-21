@@ -80,7 +80,7 @@ def test_incident_network():
 def test_unknown_coverage_and_floor():
     eps = [ep("x", [], status="unknown"), ep("y", [], status="unknown")]
     res = analyze(eps, {})
-    assert deductions(res)["could not see behind 100% of endpoint traffic"] == 15
+    assert deductions(res)["could not see behind 100% of samples"] == 15
     assert exit_code(eps, res["findings"], "shared_asn") == 2
     # floor at 0
     many = [ep(f"e{i}", [("S", 1.0, 20326, "P", True)], [20326]) for i in range(3)]
@@ -93,7 +93,7 @@ def test_partial_visibility_exit_3():
     eps = [ep("a", [("A", 0.5, 1, "X", True), ("H", 0.5, None, None, False)]), ep("b", [("B", 1.0, 2, "Y", True)])]
     res = analyze(eps, {}, count_front=False)
     assert exit_code(eps, res["findings"], "confirmed_shared_node") == 3
-    assert deductions(res)["could not see behind 25% of endpoint traffic"] == 3.8
+    assert deductions(res)["could not see behind 25% of samples"] == 3.8
 
 
 def test_failover_exposure():
@@ -102,4 +102,4 @@ def test_failover_exposure():
     res = analyze(eps, {}, {"primary": "pn", "backups": ["pk"]}, count_front=False)
     b = res["failover"]["backups"][0]
     assert b["node_share"] == 0.2
-    assert any("20% of pk's traffic goes to a node your primary" in s for s in res["summary"])
+    assert any("20% of pk's getIdentity answers came from a node your primary" in s for s in res["summary"])

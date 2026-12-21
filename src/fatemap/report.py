@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import copy
 import html
+import re
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
-from .graph import pct, short
+from .graph import pct, short, visibility
 from .redact import Redactor
 
 LEVEL_ORDER = ["CONFIRMED", "STRONG", "INFERRED", "INFO", "OPAQUE", "UNKNOWN"]
@@ -25,10 +27,29 @@ def shareable(snapshot: dict[str, Any], show_hosts: bool) -> dict[str, Any]:
     Secrets are scrubbed separately by the Redactor.
     """
     s = copy.deepcopy(snapshot)
-    if not show_hosts:
-        for ep in s.get("endpoints", []):
-            ep.pop("host", None)
-    return s
+    if show_hosts:
+        return s
+    names = [ep["name"].lower() for ep in s.get("endpoints", [])]
+    hosts = set()
+    for ep in s.get("endpoints", []):
+        fd = ep.get("front_door") or {}
+        hosts |= {h.lower() for h in [ep.pop("host", None), *(fd.pop("cname", None) or [])] if h}
+    # Providers echo hostnames in error pages. A host the user chose as an endpoint name stays.
+    hosts = {h for h in hosts if not any(h in n for n in names)}
+    if not hosts:
+        return s
+    host_re = re.compile("|".join(re.escape(h) for h in sorted(hosts, key=len, reverse=True)), re.I)
+
+    def hide(obj: Any) -> Any:
+        if isinstance(obj, str):
+            return host_re.sub("(host hidden)", obj)
+        if isinstance(obj, list):
+            return [hide(x) for x in obj]
+        if isinstance(obj, dict):
+            return {k: hide(v) for k, v in obj.items()}
+        return obj
+
+    return hide(s)
 
 
 def _sorted_findings(snapshot: dict) -> list[dict]:
@@ -37,6 +58,8 @@ def _sorted_findings(snapshot: dict) -> list[dict]:
 
 def _backend_cell(i: dict) -> str:
     b = i.get("backend") or {}
+    if i.get("in_cluster", False) is None:
+        return "unknown (no public node list available)"
     if not i.get("in_cluster"):
         return "not in public node list (hidden)"
     if not b.get("asn"):
@@ -52,7 +75,8 @@ def _front_cell(ep: dict) -> str:
     asns = ", ".join(f"AS{a}" for a in fd["asns"])
     org = fd.get("org") or ""
     if fd.get("cdn_front"):
-        return f"{org} {asns} (CDN front, origin hidden)".strip()
+        note = "CDN front" if visibility(ep) == "VISIBLE" else "CDN front, origin hidden"
+        return f"{org} {asns} ({note})".strip()
     return f"{org} {asns}".strip()
 
 
@@ -107,26 +131,26 @@ def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None 
     table.add_column("Front door (DNS)")
     for ep in s["endpoints"]:
         for row in iter_endpoint_rows(ep, show_hosts, repeat_labels=False):
-            table.add_row(*row)
+            table.add_row(*(escape(c) for c in row))
     console.print(table)
     console.print()
     console.print("[bold]FINDINGS[/bold]")
     for f in _sorted_findings(s):
-        console.print(f"  [{LEVEL_STYLE.get(f['level'], '')}]\\[{f['level']}][/] {f['detail']}", highlight=False)
+        console.print(f"  [{LEVEL_STYLE.get(f['level'], '')}]\\[{f['level']}][/] {escape(f['detail'])}", highlight=False)
     console.print()
     console.print("[bold]IN PLAIN ENGLISH[/bold]")
     for line in s.get("summary", []):
-        console.print(f"  - {line}", highlight=False)
+        console.print(f"  - {line}", highlight=False, markup=False)
     console.print()
     sc = s["score"]
     console.print(f"[bold]Redundancy score: {sc['value']} / 100[/bold]  ({sc['heuristic']} heuristic; weights not yet validated)")
     for dd in sc["deductions"]:
-        console.print(f"  -{dd['points']:g}  {dd['reason']}", highlight=False)
+        console.print(f"  -{dd['points']:g}  {dd['reason']}", highlight=False, markup=False)
     if (s.get("settings") or {}).get("geo", "off") == "off":
         console.print("City lookup was off, so shared-metro checks were skipped (use --geo to enable).", style="dim")
     rb = s.get("request_budget") or {}
     console.print(f"\nRequests sent: {rb.get('rpc_requests', 0)} JSON-RPC, {rb.get('ip_lookups', 0)} IP lookups "
-                  f"(IP addresses only; no URLs or keys).", style="dim")
+                  f"(no URLs or keys).", style="dim")
 
 
 def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False) -> str:
@@ -147,20 +171,27 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
     out.append("|" + "---|" * len(head))
     for ep in s["endpoints"]:
         for row in iter_endpoint_rows(ep, show_hosts, repeat_labels=True, code=True):
-            out.append("| " + " | ".join(row).replace("\n", " ") + " |")
+            out.append("| " + " | ".join(c.replace("|", "\\|") for c in row).replace("\n", " ") + " |")
     out += ["", "## Findings", ""]
     for f in _sorted_findings(s):
         out.append(f"- **[{f['level']}]** {f['detail']}")
     if s.get("failover"):
         out += ["", "## Failover exposure", "", f"Primary: {s['failover']['primary']}", ""]
         for b in s["failover"]["backups"]:
-            out.append(f"- {b['name']}: {pct(b['node_share'])} of traffic on a node the primary uses; "
-                       f"{pct(b['asn_share'])} on a network the primary depends on ({b['status']}).")
+            if not b.get("checked", True):
+                out.append(f"- {b['name']}: not checked, because it or the primary answered nothing ({b['status']}).")
+                continue
+            floor = "" if b.get("asn_complete", True) else "at least "
+            hidden = "" if b.get("asn_complete", True) else "; part of the path is hidden"
+            out.append(f"- {b['name']}: {pct(b['node_share'])} of getIdentity samples on a node the primary uses; "
+                       f"{floor}{pct(b['asn_share'])} on a network the primary depends on ({b['status']}{hidden}).")
     geo_off = (s.get("settings") or {}).get("geo", "off") == "off"
     out += ["", "## What this can't see", ""]
     if geo_off:
         out.append("- City-level overlap: geolocation was off for this run, so shared-metro checks were skipped.")
     out += [
+            "- Which node serves your other calls. Only getIdentity was sampled, and some providers answer it "
+            "from a different node than the one that serves data.",
             "- Nodes hidden from gossip, and origins behind CDNs.",
             "- Upstream carriers, power and buildings shared across different networks.",
             "- Other regions: results are from one vantage point.",
@@ -178,14 +209,14 @@ def render_html(snapshot: dict, redactor: Redactor, show_hosts: bool = False) ->
     for line in md.splitlines():
         esc = html.escape(line)
         if line.startswith("|"):
-            cells = [c.strip() for c in line.strip("|").split("|")]
+            cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().removeprefix("|").removesuffix("|"))]
             if set(line.replace("|", "")) <= {"-"}:
                 continue
             tag = "th" if not in_table else "td"
             if not in_table:
                 body.append("<table>")
                 in_table = True
-            body.append("<tr>" + "".join(f"<{tag}>{html.escape(c)}</{tag}>" for c in cells) + "</tr>")
+            body.append("<tr>" + "".join(f"<{tag}>{_inline(html.escape(c))}</{tag}>" for c in cells) + "</tr>")
             continue
         if in_table:
             body.append("</table>")
@@ -212,7 +243,6 @@ def render_html(snapshot: dict, redactor: Redactor, show_hosts: bool = False) ->
 
 
 def _inline(text: str) -> str:
-    import re
     text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
     return re.sub(r"`(.+?)`", r"<code>\1</code>", text)
 
