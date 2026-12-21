@@ -13,6 +13,7 @@ from . import __version__
 from .asn import AsnResolver
 from .cluster import fetch_cluster
 from .config import Config
+from .crosscheck import CrossChecker
 from .datafiles import load_cdn_data, load_incidents
 from .dnsinfo import detect_cdn, is_synthetic, resolve_host, resolve_system
 from .graph import analyze
@@ -59,7 +60,9 @@ def run_probe(
         records: list[dict[str, Any]] = []
         for ep in cfg.endpoints:
             progress(f"sampling getIdentity on {ep.name} ({d.samples}x)")
-            res = sample_identity(clients[ep.name], d.samples, d.interval_ms, sleep)
+            check = CrossChecker(clients[ep.name], d.cross_check, d.samples, d.interval_ms, sleep) if d.cross_check else None
+            res = sample_identity(clients[ep.name], d.samples, d.interval_ms, sleep,
+                                  after_sample=check.after_sample if check else lambda i: None)
             rec: dict[str, Any] = {
                 "name": ep.name,
                 "host": ep.host,
@@ -71,6 +74,7 @@ def run_probe(
                 "headers_seen": sorted(res.headers),
                 "clues": header_clues(res.headers),
                 "versions": [],
+                "cross_check": check.result(res.identities) if check and res.status == "ok" else None,
                 "_headers": res.headers,
             }
             if res.status == "ok" and d.version_samples:
@@ -113,7 +117,7 @@ def run_probe(
         # Layer 2 + 3d: backends
         for r in records:
             front_ips = set(r["front_door"]["dns_a"])
-            for ident in r["identities"]:
+            for ident in [*r["identities"], *((r["cross_check"] or {}).get("nodes", []))]:
                 node = cluster.lookup(ident["identity"]) if cluster.nodes else None
                 if node is None:
                     # None, not False: without the list we can't say a node is hidden.
@@ -149,7 +153,7 @@ def run_probe(
             "started_at": started.isoformat().replace("+00:00", "Z"),
             "finished_at": now().isoformat().replace("+00:00", "Z"),
             "probe_location": d.probe_location,
-            "settings": {"samples": d.samples, "interval_ms": d.interval_ms, "dns": d.dns,
+            "settings": {"samples": d.samples, "cross_check": d.cross_check, "interval_ms": d.interval_ms, "dns": d.dns,
                          "asn_sources": d.asn_sources,
                          "geo": d.geo if d.geo in ("off", "ipapi") else "file", "fail_on": cfg.policy.fail_on,
                          "count_front_door": cfg.policy.count_front_door},

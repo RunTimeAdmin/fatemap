@@ -2,7 +2,7 @@
 
 Find out whether your "independent" Solana RPC providers would fail together. About 15 minutes. Everything runs on your machine.
 
-**What leaves your machine:** read-only JSON-RPC calls to *your own* endpoints (`getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`); IP addresses sent to RIPEstat and Team Cymru for network (ASN) lookups; and your endpoint **hostnames** sent to Cloudflare and Google DNS-over-HTTPS to resolve them. Never your URL paths, query strings, API keys or headers. No transactions, no wallets.
+**What leaves your machine:** read-only JSON-RPC calls to *your own* endpoints (`getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`, `minimumLedgerSlot`); IP addresses sent to RIPEstat and Team Cymru for network (ASN) lookups; and your endpoint **hostnames** sent to Cloudflare and Google DNS-over-HTTPS to resolve them. Never your URL paths, query strings, API keys or headers. No transactions, no wallets.
 If your hostnames are themselves sensitive (a dedicated-node hostname, say), set `dns: system` in the config so lookups use your own resolver.
 
 ## 1. Install (Python 3.11+ or Docker)
@@ -35,7 +35,7 @@ Edit `endpoints.yaml`: one entry per endpoint you actually use in production, wi
 fatemap probe --config endpoints.yaml --samples 20
 ```
 
-Run it again a few hours later, or from a second region if you have one. Pools change, so one run can miss an overlap. Default pacing is polite (600 ms between calls, backoff on 429) and the request count is printed.
+Run it again a few hours later, or from a second region if you have one. Pools change, so one run can miss an overlap. `fatemap diff` ignores differences that sampling luck could explain; use `--samples 100` to catch smaller changes. Default pacing is polite (600 ms between calls, backoff on 429) and the request count is printed.
 
 Exit code: `0` no shared node, `1` shared node found, `2` couldn't run, `3` partial (some endpoints opaque or refused). A shared *network* doesn't change the exit code unless you set `fail_on: shared_asn`, so read the findings too.
 
@@ -48,9 +48,9 @@ Exit code: `0` no shared node, `1` shared node found, `2` couldn't run, `3` part
 | INFERRED | A hint: vendor header, city lookup. |
 | OPAQUE / UNKNOWN | Couldn't see behind it (CDN, hidden node) or it refused. Never means "safe." |
 
-FateMap samples `getIdentity` only, and some providers answer that from a different node than the one serving your other calls. A shared node means the same identity came back, not that a set share of your traffic lands there.
+Some providers answer `getIdentity` from a different node than the one serving your other calls. FateMap cross-checks for that and says so ("names different nodes depending on how you ask"). If a provider refuses batched calls, it says it couldn't check. A shared node means the same identity came back, not that a set share of your traffic lands there.
 
-The score (0 to 100) is a v0.1 heuristic with untested weights. The findings matter more than the number.
+The score (0 to 100) is a v0.1 heuristic with untested weights, and there is none unless at least two endpoints answered. The findings matter more than the number.
 
 ## 5. Make a shareable copy (optional)
 

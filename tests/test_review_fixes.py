@@ -206,7 +206,7 @@ def test_f2_small_slot_lag_ignored():
 
 
 def test_f5_unused_methods_not_allowed():
-    assert ALLOWED_METHODS == {"getIdentity", "getVersion", "getSlot", "getClusterNodes"}
+    assert ALLOWED_METHODS == {"getIdentity", "getVersion", "getSlot", "getClusterNodes", "minimumLedgerSlot"}
 
 
 # --- F1 -----------------------------------------------------------------------
@@ -218,15 +218,16 @@ def _with_shares(snap, name, shares):
     for i in ep["identities"]:
         if i["identity"][:4] in shares:
             i["share"] = shares[i["identity"][:4]]
+            i["count"] = round(i["share"] * ep["samples"])
     return s
 
 
 def test_f1_share_change_is_drift():
     _, snap = world_snapshot()
-    moved = _with_shares(snap, "pocket", {"2r1F": 0.05, "Efsn": 0.70})
+    moved = _with_shares(snap, "pocket", {"2r1F": 0.80, "Efsn": 0.0, "2ZvU": 0.20})
     d = diff(snap, moved)
     assert d["drift"]
-    assert any("pocket: node 2r1F4iWq… share 20% -> 5%" in c for c in d["changes"])
+    assert any("pocket: nodes changed" in c and "2r1F4iWq… 20% -> 80%" in c for c in d["changes"])
 
 
 def test_f1_small_share_wobble_is_not_drift():
@@ -236,16 +237,17 @@ def test_f1_small_share_wobble_is_not_drift():
     assert SHARE_DRIFT == 0.10
 
 
-def test_f1_exactly_ten_points_is_drift():
+def test_f1_twenty_samples_cannot_tell_20_from_5_percent():
+    # Luck alone does this too often at 20 samples; it used to count as drift.
     _, snap = world_snapshot()
-    assert diff(snap, _with_shares(snap, "pocket", {"2r1F": 0.30}))["drift"]
+    assert not diff(snap, _with_shares(snap, "pocket", {"2r1F": 0.05, "Efsn": 0.70}))["drift"]
 
 
 def test_f1_diff_exit_code(tmp_path):
     _, snap = world_snapshot()
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     save(snap, a, Redactor())
-    save(_with_shares(snap, "pocket", {"2r1F": 0.05}), b, Redactor())
+    save(_with_shares(snap, "pocket", {"2r1F": 0.80, "Efsn": 0.0, "2ZvU": 0.20}), b, Redactor())
     assert cli.main(["diff", str(a), str(b)]) == ExitCode.SHARED
     assert cli.main(["diff", str(a), str(a)]) == ExitCode.CLEAN
 

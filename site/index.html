@@ -205,7 +205,7 @@ fatemap report --snapshot &lt;snapshot&gt;.json --format md --out report.md</pre
       <div class="two">
         <ul class="clean">
           <li><b>Runs on your machine.</b> No account, no telemetry, no hosted service.</li>
-          <li><b>Read-only calls only:</b> <code>getIdentity</code>, <code>getVersion</code>, <code>getSlot</code>, <code>getClusterNodes</code>. No transactions, no wallets, no keys asked for.</li>
+          <li><b>Read-only calls only:</b> <code>getIdentity</code>, <code>getVersion</code>, <code>getSlot</code>, <code>getClusterNodes</code>, <code>minimumLedgerSlot</code>. No transactions, no wallets, no keys asked for.</li>
           <li><b>Redaction everywhere.</b> URL paths, query strings and auth headers are masked in logs, snapshots and reports. If a secret survives, the tool refuses to write the output.</li>
         </ul>
         <ul class="clean">
@@ -221,11 +221,11 @@ fatemap report --snapshot &lt;snapshot&gt;.json --format md --out report.md</pre
       <h2>What it can't see</h2>
       <p>Honest limits, so you don't over-read a good score:</p>
       <ul class="clean">
-        <li>Which node serves your other calls. Only <code>getIdentity</code> is sampled.</li>
+        <li>Where every call goes. FateMap cross-checks <code>getIdentity</code> against two other reads, and some providers refuse one of them. Nothing here tells you where <code>sendTransaction</code> or websockets land.</li>
         <li>Nodes hidden from gossip, and origins behind CDNs.</li>
         <li>Shared carriers, power and buildings across different networks.</li>
         <li>Other regions. Results come from wherever you run it.</li>
-        <li>The score is a v0.1 heuristic with untested weights. The findings matter more than the number. A good score means no shared fate was found, not that none exists.</li>
+        <li>The score is a v0.1 heuristic with untested weights. The findings matter more than the number. You get no score unless at least two endpoints answer. A good score means no shared fate was found, not that none exists.</li>
       </ul>
     </section>
 

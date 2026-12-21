@@ -20,7 +20,15 @@ POCKET_A = "EfsnUwscSxVSMRMqMuNKXTugwdaRQd3PWPMhncAAAAAA"
 POCKET_B = "2ZvUvrcPCxpqsn5Xf2y5UhHfhpdmtHnpEazzstAAAAAA"
 POCKET_C = "7cGyogWtAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
+# PublicNode answers plain getIdentity from SHARED_ID, and everything else from these two.
+PN_A = "37D17K5wLJa4pCCoL98VrMxG2BcRJ3RXXqNK9RAAAAAA"
+PN_B = "DgRLtnbpq2kLnQneByo5TbKyvNGvxaaEEFt8TfAAAAAA"
+SLOTS = {OFFICIAL_ID: 484265829, SHARED_ID: 483000001, PN_A: 483848883, PN_B: 483848970,
+         POCKET_A: 479698457, POCKET_B: 484266162, POCKET_C: 483712617}
+
 CLUSTER = [
+    {"pubkey": PN_A, "gossip": "169.155.171.83:8001", "rpc": None, "version": "4.5.1"},
+    {"pubkey": PN_B, "gossip": "169.155.46.20:8001", "rpc": None, "version": "4.5.1"},
     {"pubkey": OFFICIAL_ID, "gossip": "208.91.111.195:8001", "rpc": None, "tpu": "208.91.111.195:8003",
      "version": "4.5.1", "featureSet": 1114245175, "shredVersion": 50093},
     {"pubkey": POCKET_A, "gossip": "85.195.124.121:8001", "rpc": None, "version": "4.5.0"},
@@ -42,6 +50,8 @@ DNS_A = {
 }
 
 IP_INFO = {
+    "169.155.171.83": (395201, "169.155.170.0/23", "ALLNODES - Allnodes Inc", "Ashburn", "US"),
+    "169.155.46.20": (395201, "169.155.46.0/23", "ALLNODES - Allnodes Inc", "Ashburn", "US"),
     "208.91.111.195": (20326, "208.91.111.0/24", "TERASWITCH - TeraSwitch Networks Inc.", "Pittsburgh", "US"),
     "104.20.24.117": (13335, "104.20.0.0/16", "CLOUDFLARENET - Cloudflare, Inc.", "Newark", "US"),
     "172.66.150.162": (13335, "172.66.144.0/20", "CLOUDFLARENET - Cloudflare, Inc.", "Newark", "US"),
@@ -66,13 +76,18 @@ def rpc_err(req_id: Any, code: int, msg: str, status: int = 200) -> httpx.Respon
 class FakeWorld:
     def __init__(self) -> None:
         self.pocket_iter = itertools.cycle(POCKET_SEQUENCE)
+        self.pocket_reads = itertools.cycle([POCKET_A, POCKET_B, POCKET_C])
         self.pocket_versions = itertools.cycle(["4.5.0", "4.4.1", "4.5.1"])
+        self.pn_iter = itertools.cycle([PN_A, PN_B])
+        self.pn_reads = itertools.cycle([PN_A, PN_B])
         self.requests: list[httpx.Request] = []
         self.rpc_payloads: list[dict] = []
 
     # -- RPC ---------------------------------------------------------------
     def _rpc(self, host: str, req: httpx.Request) -> httpx.Response:
         body = json.loads(req.content)
+        if isinstance(body, list):
+            return self._batch(host, body)
         self.rpc_payloads.append(body)
         rid, method = body.get("id"), body.get("method")
         if body.get("params") == {}:
@@ -85,7 +100,8 @@ class FakeWorld:
             h = {"server": "cloudflare", "cf-ray": "8f00000000000000-IAD", "x-pn-region": "ash", "x-pn-datacenter": "ash1"}
             return self._answer(rid, method, SHARED_ID, "4.5.1", h)
         if host == "solana.api.pocket.network":
-            return self._answer(rid, method, next(self.pocket_iter), next(self.pocket_versions), {"server": "nginx"})
+            it = self.pocket_reads if method == "minimumLedgerSlot" else self.pocket_iter
+            return self._answer(rid, method, next(it), next(self.pocket_versions), {"server": "nginx"})
         if host == "solana.drpc.org":
             return httpx.Response(400, json={"error": {"message": "chain is not available on free plan, please upgrade to paid plan"}},
                                   headers={"server": "cloudflare", "cf-ray": "x"})
@@ -95,6 +111,13 @@ class FakeWorld:
             return httpx.Response(429, text="Too many requests, please use an API key")
         return httpx.Response(404)
 
+    def _batch(self, host: str, body: list[dict]) -> httpx.Response:
+        self.rpc_payloads += body
+        if host == "solana.api.pocket.network":
+            return rpc_err(None, -32600, "invalid request: solana: missing or empty method field", 400)
+        node = OFFICIAL_ID if host == "api.mainnet-beta.solana.com" else next(self.pn_iter)
+        return httpx.Response(200, json=[self._answer(c["id"], c["method"], node, "4.5.1", {}).json() for c in body])
+
     def _answer(self, rid, method, identity, version, headers) -> httpx.Response:
         if method == "getIdentity":
             return rpc_ok(rid, {"identity": identity}, headers)
@@ -102,6 +125,8 @@ class FakeWorld:
             return rpc_ok(rid, {"solana-core": version, "feature-set": 1114245175}, headers)
         if method == "getSlot":
             return rpc_ok(rid, 330_000_000, headers)
+        if method == "minimumLedgerSlot":
+            return rpc_ok(rid, SLOTS[next(self.pn_reads) if identity == SHARED_ID else identity], headers)
         if method == "getClusterNodes":
             return rpc_ok(rid, CLUSTER, headers)
         return rpc_err(rid, -32601, "Method not found")

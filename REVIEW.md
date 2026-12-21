@@ -23,7 +23,10 @@ dRPC refused every request but sits behind Cloudflare, so it "shared" Cloudflare
 The doc subtracts by count of OPAQUE/UNKNOWN endpoints. Pocket is 80% visible and 20% hidden, which a yes/no count can't express. v0.1 averages the hidden share across endpoints.
 
 **7. `getIdentity` doesn't always name the node that serves you (found in the end-to-end audit).**
-PublicNode answers single `getIdentity` calls from `2r1F…` but serves batches and `minimumLedgerSlot` from two other nodes that are in gossip. The core trick shows which identity an endpoint returns, not where its traffic goes. Reports now say "getIdentity samples" instead of "traffic". A cross-check that fingerprints the serving node is still an open decision.
+PublicNode answers single `getIdentity` calls from `2r1F…` but serves batches and `minimumLedgerSlot` from two other nodes that are in gossip. The core trick shows which identity an endpoint returns, not where its traffic goes. Reports now say "getIdentity samples" instead of "traffic". FateMap now cross-checks with batched `getIdentity` and `minimumLedgerSlot` as a node fingerprint (see README, "The cross-check"). On its first live run it placed PublicNode's serving nodes on AS395201 (Allnodes), a network plain `getIdentity` could not see.
+
+**8. A score with one working endpoint meant nothing, and drift was mostly noise.**
+One endpoint scored 100, and none answering scored 85. Now there is no score below two working endpoints. Comparing two draws from the same unchanged pool reported drift 97% of the time at 20 samples; it now takes a change bigger than sampling luck explains, and that false alarm rate measures under 1%.
 
 With those rules, the Dec 21 scenario computes to **72/100** (the doc's mock-up showed a placeholder 62): −8 shared node (20% overlap), −10 TeraSwitch incident network, −10.5 for not seeing 70% of traffic.
 

@@ -6,14 +6,15 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .graph import visibility
+from .graph import cross_nodes, visibility
 from .redact import Redactor
+from .stats import ALPHA, distance, p_value
 
 SCHEMA = "fatemap.snapshot.v1"
 
-# A node both snapshots saw counts as drift when its share of an endpoint's samples
-# moves by at least this much (0.10 = 10 percentage points). Pools rotate, so small
-# moves are noise; a 20% -> 5% overlap change is not.
+# An endpoint's node mix counts as drift only when it moved by at least this much
+# (0.10 = 10 percentage points) AND by more than luck explains (stats.p_value).
+# At 20 samples luck alone turns 20% into 5%, so the size rule can't work by itself.
 SHARE_DRIFT = 0.10
 
 
@@ -49,19 +50,25 @@ def load(path: str | Path) -> dict[str, Any]:
     if isinstance(data.get("settings"), dict) and "samples" not in data["settings"]:
         problems.append("settings.samples")
     if isinstance(data.get("score"), dict):
-        problems += [f"score.{k}" for k, t in {"value": (int, float), "heuristic": str, "deductions": list}.items()
+        problems += [f"score.{k}" for k, t in {"value": (int, float, type(None)), "heuristic": str, "deductions": list}.items()
                      if not isinstance(data["score"].get(k), t)]
+        if data["score"].get("value") is None and not isinstance(data["score"].get("reason"), str):
+            problems.append("score.value")  # "no score" always says why
     if problems:
         raise ValueError(f"{path}: malformed snapshot: missing or wrong type: {', '.join(problems)}")
     return data
 
 
 def _ep_view(ep: dict) -> dict[str, Any]:
+    nodes = {i["identity"]: i for i in [*cross_nodes(ep), *ep.get("identities", [])]}
     return {
+        "answers": ep.get("status") == "ok",
         "status": visibility(ep),
-        "identities": {i["identity"] for i in ep.get("identities", [])},
-        "shares": {i["identity"]: float(i.get("share") or 0) for i in ep.get("identities", [])},
-        "backend_asns": {(i.get("backend") or {}).get("asn") for i in ep.get("identities", [])} - {None},
+        "counts": {
+            "getIdentity": {i["identity"]: i["count"] for i in ep.get("identities", [])},
+            "batched": {i["identity"]: i.get("count", 0) for i in cross_nodes(ep)},
+        },
+        "asn_of": {k: (i.get("backend") or {}).get("asn") for k, i in nodes.items()},
         "front_asns": set((ep.get("front_door") or {}).get("asns", [])),
         "cdn_front": bool((ep.get("front_door") or {}).get("cdn_front")),
     }
@@ -71,44 +78,102 @@ def _finding_key(f: dict) -> tuple:
     return (f["type"], tuple(sorted(f.get("endpoints", []))), f.get("identity") or f.get("asn") or f.get("metro"))
 
 
+def _node_changes(name: str, how: str, a: dict[str, int], b: dict[str, int], alpha: float) -> tuple[list[str], list[str]]:
+    """(changes, notes) for one endpoint's node mix. A change has to be bigger than sampling luck explains."""
+    moved = []
+    na, nb = sum(a.values()), sum(b.values())
+    if not na or not nb or distance(a, b) < SHARE_DRIFT - 1e-9:
+        return [], []
+    for ident in sorted(set(a) | set(b), key=lambda k: (-(a.get(k, 0) / na + b.get(k, 0) / nb), k)):
+        sa, sb = a.get(ident, 0) / na, b.get(ident, 0) / nb
+        if abs(sb - sa) >= SHARE_DRIFT - 1e-9 or not sa or not sb:
+            moved.append(f"{ident[:8]}… {round(sa * 100)}% -> {round(sb * 100)}%")
+    label = f"{name}: nodes changed" if how == "getIdentity" else f"{name}: nodes answering batched calls changed"
+    if p_value(a, b) < alpha:
+        return [f"{label}: {', '.join(moved)}"], []
+    if p_value({"a": na}, {"b": nb}) >= alpha:
+        return [], [f"{label}, but {na} and {nb} answers are too few to tell from luck: {', '.join(moved)}"]
+    return [], []
+
+
+def _depends_on(f: dict, ep: dict) -> set[str] | None:
+    """Node identities that tie this endpoint to the finding. None = something other than sampled nodes does."""
+    if f["type"] == "shared_node":
+        return {f.get("identity") or ""}
+    if f["type"] in ("shared_asn", "incident_network"):
+        if f.get("asn") in ((ep.get("front_door") or {}).get("asns") or []):
+            return None
+        return {i["identity"] for i in [*ep.get("identities", []), *cross_nodes(ep)]
+                if (i.get("backend") or {}).get("asn") == f.get("asn")}
+    return {i["identity"] for i in ep.get("identities", []) if (i.get("backend") or {}).get("city") == (f.get("metro") or "").split(", ")[0]}
+
+
 def diff(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     o = {e["name"]: e for e in old.get("endpoints", [])}
     n = {e["name"]: e for e in new.get("endpoints", [])}
     changes: list[str] = []
+    notes: list[str] = []
+    changed: set[str] = set()  # endpoints that really changed
+    both = [name for name in sorted(set(o) & set(n))]
+    views = {name: (_ep_view(o[name]), _ep_view(n[name])) for name in both}
+    # Every comparison is another chance to be fooled by luck, so they split one 1% budget.
+    tests = sum(1 for a, b in views.values() for how in a["counts"] if a["counts"][how] and b["counts"][how])
+    alpha = ALPHA / max(1, tests)
     for name in sorted(set(o) | set(n)):
+        found: list[str] = []
         if name not in o:
-            changes.append(f"{name}: new endpoint")
-            continue
-        if name not in n:
-            changes.append(f"{name}: endpoint removed")
-            continue
-        a, b = _ep_view(o[name]), _ep_view(n[name])
-        if a["status"] != b["status"]:
-            changes.append(f"{name}: visibility {a['status']} -> {b['status']}")
-        added = b["identities"] - a["identities"]
-        gone = a["identities"] - b["identities"]
-        if added:
-            changes.append(f"{name}: new backend node(s) {', '.join(sorted(x[:8] + '…' for x in added))}")
-        if gone:
-            changes.append(f"{name}: backend node(s) no longer seen {', '.join(sorted(x[:8] + '…' for x in gone))}")
-        for ident in sorted(a["shares"].keys() & b["shares"].keys()):
-            sa, sb = a["shares"][ident], b["shares"][ident]
-            if abs(sb - sa) >= SHARE_DRIFT - 1e-9:
-                changes.append(f"{name}: node {ident[:8]}… share {round(sa * 100)}% -> {round(sb * 100)}%")
-        if a["backend_asns"] != b["backend_asns"]:
-            changes.append(f"{name}: backend networks {_asns(a['backend_asns'])} -> {_asns(b['backend_asns'])}")
-        if a["front_asns"] != b["front_asns"] or a["cdn_front"] != b["cdn_front"]:
-            changes.append(f"{name}: front door {_asns(a['front_asns'])} -> {_asns(b['front_asns'])}")
+            found.append(f"{name}: new endpoint")
+        elif name not in n:
+            found.append(f"{name}: endpoint removed")
+        else:
+            a, b = views[name]
+            if a["answers"] != b["answers"]:
+                found.append(f"{name}: visibility {a['status']} -> {b['status']}")
+            for how in a["counts"]:
+                c, m = _node_changes(name, how, a["counts"][how], b["counts"][how], alpha)
+                found += c
+                notes += m
+            for ident in sorted(a["asn_of"].keys() & b["asn_of"].keys()):
+                x, y = a["asn_of"][ident], b["asn_of"][ident]
+                if x and y and x != y:
+                    found.append(f"{name}: node {ident[:8]}… moved from AS{x} to AS{y}")
+            if a["front_asns"] != b["front_asns"] or a["cdn_front"] != b["cdn_front"]:
+                found.append(f"{name}: front door {_asns(a['front_asns'])} -> {_asns(b['front_asns'])}")
+        if found:
+            changed.add(name)
+            changes += found
 
     of = {_finding_key(f): f for f in old.get("findings", []) if f["type"] in _SHARED}
     nf = {_finding_key(f): f for f in new.get("findings", []) if f["type"] in _SHARED}
-    new_findings = [nf[k] for k in nf.keys() - of.keys()]
-    resolved = [of[k] for k in of.keys() - nf.keys()]
+
+    def luck(f: dict, here: dict[str, dict], there: dict[str, dict]) -> bool:
+        """True if the finding is missing from the other run only because a node wasn't drawn there."""
+        for name in f.get("endpoints", []):
+            if name in changed or name not in here or name not in there:
+                continue
+            needs = _depends_on(f, here[name])
+            seen = {i["identity"] for i in [*there[name].get("identities", []), *cross_nodes(there[name])]}
+            if needs and not needs & seen:
+                return True
+        return False
+
+    new_findings, resolved = [], []
+    for key in sorted(nf.keys() - of.keys(), key=str):
+        if luck(nf[key], n, o):
+            notes.append(f"seen this time, not last time: {nf[key]['detail']}")
+        else:
+            new_findings.append(nf[key])
+    for key in sorted(of.keys() - nf.keys(), key=str):
+        if luck(of[key], o, n):
+            notes.append(f"seen last time, not this time (it may still be there): {of[key]['detail']}")
+        else:
+            resolved.append(of[key])
     so, sn = (old.get("score") or {}).get("value"), (new.get("score") or {}).get("value")
     return {
         "changes": changes,
         "new_findings": new_findings,
         "resolved_findings": resolved,
+        "notes": notes,
         "score": {"old": so, "new": sn},
         "drift": bool(changes or new_findings or resolved),
     }

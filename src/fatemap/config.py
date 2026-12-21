@@ -45,6 +45,7 @@ class Defaults:
     interval_ms: int = 600
     timeout_s: float = 15.0
     version_samples: int = 6
+    cross_check: int = 8  # rounds asking the same question without a plain getIdentity; 0 = off
     cluster_source: str | None = None
     dns: str = "doh"
     asn_sources: list[str] = field(default_factory=lambda: list(KNOWN_ASN_SOURCES))
@@ -154,6 +155,7 @@ _DEFAULT_CHECKS: dict[str, tuple[Any, str]] = {
     "interval_ms": (lambda v: _is_int(v) and v >= 0, "an integer >= 0"),
     "timeout_s": (lambda v: (_is_int(v) or isinstance(v, float)) and v > 0, "a number > 0"),
     "version_samples": (lambda v: _is_int(v) and v >= 0, "an integer >= 0"),
+    "cross_check": (lambda v: _is_int(v) and v >= 0, "an integer >= 0"),
     "cluster_source": (lambda v: v is None or isinstance(v, str), "an endpoint name or null"),
     "dns": (lambda v: v in DNS_MODES, f"one of {DNS_MODES}"),
     "asn_sources": (_is_str_list, "a list of source names"),
