@@ -79,6 +79,7 @@ In between the `getIdentity` samples, FateMap asks two more questions:
 |---|---|
 | `differs` | The batches or the single read came from different nodes than plain `getIdentity` shows, by more than luck explains. You get a STRONG finding that names the nodes and their networks. Don't read that endpoint's `getIdentity` shares as where your calls go. |
 | `no_difference` | No difference seen, and the report says so. Good sign, not proof: a provider that always gives the same fixed answer passes too. |
+| `partial` | Batched `getIdentity` agrees, but `minimumLedgerSlot` gave too little to compare (Helius did this on Dec 21, 2026). Reported as UNKNOWN, because a fixed answer would pass the first half. |
 | `too_few` | Not enough answers to tell. Raise `--samples`. |
 | `unavailable` | The provider refuses batches (Pocket does). Reported as "couldn't check", never as a pass. |
 

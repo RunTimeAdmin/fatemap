@@ -520,6 +520,14 @@ def _cross_check_findings(e: dict) -> list[dict]:
         why = f"batched calls failed: {why}" if status == "unavailable" else "too few answers to tell; raise --samples"
         return [{"level": "UNKNOWN", "type": "cross_check_incomplete", "endpoints": [name],
                  "detail": f"Couldn't check whether {name}'s other calls reach the nodes that answer getIdentity ({why})."}]
+    if status == "partial":
+        err = next((x for x in cc.get("errors", []) if x.get("call") == "single"), None) or {}
+        got = min(cc.get("single_reads", 0), cc.get("batched_reads", 0))
+        why = err.get("message") or (f"only {got} usable values to compare; raise --samples" if got else "no usable values")
+        return [{"level": "UNKNOWN", "type": "cross_check_incomplete", "endpoints": [name],
+                 "detail": f"Only half of {name}'s cross-check worked. Batched getIdentity names the same nodes, but "
+                           f"minimumLedgerSlot gave too little to compare ({why}). So nothing independent shows which node "
+                           f"serves {name}'s other calls."}]
     if status == "no_difference":
         return [{"level": "INFO", "type": "cross_check_agrees", "endpoints": [name],
                  "detail": f"{name}'s cross-check found no difference: {cc.get('batched_answers', 0)} batched calls and "
