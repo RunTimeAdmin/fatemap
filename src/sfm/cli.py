@@ -1,0 +1,169 @@
+"""sfm command line. Exit codes: 0 clean, 1 shared fate, 2 could not complete, 3 partial."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from rich.console import Console
+
+from . import __version__
+from .config import ConfigError, load_config
+from .graph import exit_code
+from .probe import run_probe
+from .redact import Redactor
+from .report import render_html, render_json, render_markdown, render_terminal
+from .snapshot import diff as snap_diff
+from .snapshot import load as snap_load
+from .snapshot import save as snap_save
+
+EXIT_CLEAN, EXIT_SHARED, EXIT_FAILED, EXIT_PARTIAL = 0, 1, 2, 3
+
+
+def _parse_every(value: str) -> float:
+    m = re.fullmatch(r"(\d+)([smhd])", value.strip())
+    if not m:
+        raise argparse.ArgumentTypeError("use a number plus s, m, h or d, e.g. 6h")
+    return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="sfm", description="Find which of your Solana RPC providers would fail together.")
+    p.add_argument("--version", action="version", version=f"sfm {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pr = sub.add_parser("probe", help="run all layers once")
+    pr.add_argument("--config", required=True)
+    pr.add_argument("--samples", type=int)
+    pr.add_argument("--interval-ms", type=int)
+    pr.add_argument("--json", dest="json_out", help="write the snapshot here (default: sfm-snapshot-<time>.json)")
+    pr.add_argument("--no-save", action="store_true", help="don't write a snapshot file")
+    pr.add_argument("--show-hosts", action="store_true", help="show hostnames (private use only)")
+    pr.add_argument("--fail-on", choices=["confirmed_shared_node", "shared_asn", "any_inferred"])
+    pr.add_argument("--quiet", action="store_true")
+
+    rp = sub.add_parser("report", help="build a shareable report from a snapshot")
+    rp.add_argument("--snapshot", required=True)
+    rp.add_argument("--format", choices=["md", "html", "json"], default="md")
+    rp.add_argument("--out")
+    rp.add_argument("--show-hosts", action="store_true")
+    rp.add_argument("--config", help="optional: config whose secrets should also be scrubbed")
+
+    df = sub.add_parser("diff", help="compare two snapshots")
+    df.add_argument("old")
+    df.add_argument("new")
+    df.add_argument("--json", action="store_true")
+
+    wt = sub.add_parser("watch", help="repeat probes and report drift (basic; alerts are a paid-tier feature)")
+    wt.add_argument("--config", required=True)
+    wt.add_argument("--every", type=_parse_every, default=_parse_every("6h"))
+    wt.add_argument("--state-dir", default=".sfm")
+    wt.add_argument("--iterations", type=int, default=0, help="stop after N runs (0 = forever)")
+    wt.add_argument("--webhook", help="not available in v0.1 (license feature)")
+    return p
+
+
+def cmd_probe(args: argparse.Namespace, console: Console) -> int:
+    cfg = load_config(args.config)
+    if args.samples:
+        cfg.defaults.samples = args.samples
+    if args.interval_ms is not None:
+        cfg.defaults.interval_ms = args.interval_ms
+    if args.fail_on:
+        cfg.policy.fail_on = args.fail_on
+    red = Redactor(cfg.secrets, cfg.defaults.redact_headers, enabled=cfg.defaults.redact)
+    progress = (lambda m: None) if args.quiet else (lambda m: console.print(f"[dim]… {red.text(m)}[/dim]"))
+    snap = run_probe(cfg, progress=progress)
+    render_terminal(snap, red, console, show_hosts=args.show_hosts)
+    if not args.no_save:
+        out = args.json_out or f"sfm-snapshot-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
+        snap_save(snap, out, red)
+        console.print(f"Snapshot saved to {out}", style="dim")
+    return exit_code(snap["endpoints"], snap["findings"], cfg.policy.fail_on)
+
+
+def cmd_report(args: argparse.Namespace, console: Console) -> int:
+    snap = snap_load(args.snapshot)
+    secrets: list[str] = []
+    if args.config:
+        secrets = load_config(args.config).secrets
+    red = Redactor(secrets)
+    text = {"md": render_markdown, "html": render_html, "json": render_json}[args.format](snap, red, args.show_hosts)
+    if args.out:
+        Path(args.out).write_text(text)
+        console.print(f"Report written to {args.out}", style="dim")
+    else:
+        sys.stdout.write(text)
+    return EXIT_CLEAN
+
+
+def cmd_diff(args: argparse.Namespace, console: Console) -> int:
+    d = snap_diff(snap_load(args.old), snap_load(args.new))
+    if args.json:
+        sys.stdout.write(json.dumps(d, indent=2, default=str) + "\n")
+    else:
+        if not d["drift"]:
+            console.print("No drift.")
+        for c in d["changes"]:
+            console.print(f"  ~ {c}", highlight=False)
+        for f in d["new_findings"]:
+            console.print(f"  + [{f['level']}] {f['detail']}", highlight=False)
+        for f in d["resolved_findings"]:
+            console.print(f"  - [{f['level']}] {f['detail']}", highlight=False)
+        console.print(f"Score: {d['score']['old']} -> {d['score']['new']}")
+    return EXIT_SHARED if d["drift"] else EXIT_CLEAN
+
+
+def cmd_watch(args: argparse.Namespace, console: Console) -> int:
+    if args.webhook:
+        console.print("Webhook alerts are not in v0.1. Drift is printed and saved instead.", style="yellow")
+    state = Path(args.state_dir)
+    state.mkdir(parents=True, exist_ok=True)
+    last = state / "last.json"
+    runs = 0
+    rc = EXIT_CLEAN
+    while True:
+        cfg = load_config(args.config)
+        red = Redactor(cfg.secrets, cfg.defaults.redact_headers, enabled=cfg.defaults.redact)
+        snap = run_probe(cfg)
+        rc = exit_code(snap["endpoints"], snap["findings"], cfg.policy.fail_on)
+        if last.exists():
+            d = snap_diff(snap_load(last), snap)
+            stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            if d["drift"]:
+                console.print(f"[bold yellow]{stamp} drift detected[/]")
+                for c in d["changes"]:
+                    console.print(f"  ~ {c}", highlight=False)
+                for f in d["new_findings"]:
+                    console.print(f"  + [{f['level']}] {f['detail']}", highlight=False)
+            else:
+                console.print(f"{stamp} no drift (score {snap['score']['value']})")
+        snap_save(snap, last, red)
+        runs += 1
+        if args.iterations and runs >= args.iterations:
+            return rc
+        time.sleep(args.every)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    console = Console()
+    try:
+        return {"probe": cmd_probe, "report": cmd_report, "diff": cmd_diff, "watch": cmd_watch}[args.cmd](args, console)
+    except ConfigError as exc:
+        console.print(f"[red]config error:[/red] {exc}")
+        return EXIT_FAILED
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]error:[/red] {exc}")
+        return EXIT_FAILED
+    except KeyboardInterrupt:
+        return EXIT_FAILED
+
+
+if __name__ == "__main__":
+    sys.exit(main())

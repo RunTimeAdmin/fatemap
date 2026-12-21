@@ -1,0 +1,99 @@
+# Shared Failure Map (`sfm`)
+
+You pay three RPC vendors and call it redundancy. But which machine actually answers each endpoint, and whose network is it sitting in?
+
+`sfm` asks every endpoint which node is answering (`getIdentity`), finds that node in Solana's public node list (`getClusterNodes`), and maps the addresses to hosting networks. Then it tells you which of your "independent" providers would fail together.
+
+On August 12, 2026, a routing failure at one hosting network (TeraSwitch, AS20326) took 28.83% of staked SOL offline for about 33 minutes. If your RPC providers all lean on one network like that, you want to know before the next one.
+
+## Install
+
+```bash
+pip install .            # Python 3.11+
+# or
+docker build -t sfm . && docker run --rm -v "$PWD:/work" sfm probe --config endpoints.yaml
+```
+
+## Use
+
+```bash
+cp endpoints.example.yaml endpoints.yaml     # put keys in env vars, not in the file
+sfm probe --config endpoints.yaml --samples 20
+sfm report --snapshot sfm-snapshot-*.json --format md --out report.md
+sfm diff old.json new.json
+sfm watch --config endpoints.yaml --every 6h
+```
+
+Example output (offline fixtures modelled on the Dec 21, 2026 probe of public endpoints):
+
+```
+FINDINGS
+  [CONFIRMED] publicnode, pocket are answered by the same node identity 2r1F… (share of samples:
+              publicnode 100%, pocket 20%). Same identity key means the same node, or one
+              operator's fleet sharing a key.
+  [CONFIRMED] official depends on AS20326 (TeraSwitch Networks) for 100% of samples, the network
+              behind the 2026-08-12 incident.
+  [INFO]      pocket's front door is in AS24940 but its backends are in AS3269, AS29066.
+  [OPAQUE]    publicnode is behind a CDN (Cloudflare); origin hidden.
+  [UNKNOWN]   drpc refused or failed every request (chain is not available on free plan).
+
+IN PLAIN ENGLISH
+  - 20% of pocket's traffic goes to a node your primary (publicnode) also uses.
+  - official runs on AS20326 (TeraSwitch Networks), the network behind the 2026-08-12 incident.
+
+Redundancy score: 72 / 100  (sfm v0.1 heuristic; weights not yet validated)
+  -8     shared backend node (largest overlap 20%)
+  -10    dependency on a network with a known past incident
+  -10.5  could not see behind 70% of endpoint traffic
+```
+
+## Labels
+
+| Label | Meaning |
+|---|---|
+| CONFIRMED | Direct evidence, e.g. two endpoints returned the same node identity. |
+| STRONG | Solid indirect evidence, e.g. the node's advertised gossip IP maps to an ASN. |
+| INFERRED | A hint, e.g. a vendor header naming a datacenter, or city-level geolocation. |
+| OPAQUE / UNKNOWN | We couldn't see behind it, or it refused us. Never reported as "safe." |
+
+## Scoring (v0.1 heuristic)
+
+Start at 100 and subtract:
+
+- up to **40** for a shared backend node, scaled by overlap (sum of the smaller share for each shared node);
+- **25** for a shared network (ASN) through *different* nodes or through front doors (CDN or gateway);
+- **10** for backends in one metro but different networks (approximate);
+- **10** for depending on a network with a past incident (`src/sfm/data/incidents.yaml`);
+- up to **15** for what we couldn't see (average hidden share of traffic).
+
+Floor at 0. The deductions are printed next to the score. Weights are untested guesses until real teams use it. See [REVIEW.md](REVIEW.md) for why these differ slightly from the original build plan.
+
+## Exit codes (for CI)
+
+| Code | Meaning |
+|---|---|
+| 0 | No shared fate above `policy.fail_on`. |
+| 1 | Shared fate found. |
+| 2 | Couldn't complete: config error, or every endpoint failed. |
+| 3 | Partial: some endpoints UNKNOWN/OPAQUE and nothing shared among the rest. |
+
+## Privacy and safety
+
+- **Self-hosted only.** Your endpoint list never leaves your machine.
+- **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`. No transactions, no wallets, no keys asked for.
+- **Third parties see IP addresses only.** RIPEstat, Team Cymru (over DNS-over-HTTPS), ip-api and Cloudflare/Google DoH receive the IPs and hostnames being looked up, never your URLs or keys.
+- **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output.
+- Shareable reports show endpoint **names**, not hosts, unless you pass `--show-hosts`.
+- Polite by default: 20 samples, 600 ms apart, 15 s timeout, backoff on 429, stop after 3 failures. The request count is printed.
+
+## What it can't see
+
+Nodes hidden from gossip, origins behind CDNs, shared carriers/power/buildings across different ASNs, and other regions (one vantage point). Free endpoints often differ from paid ones; run it with your own URLs.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest                      # offline: fixtures + a mock internet
+SFM_LIVE=1 pytest -m live   # hits real public endpoints
+```

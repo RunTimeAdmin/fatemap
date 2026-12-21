@@ -1,0 +1,70 @@
+import json
+
+import httpx
+import pytest
+import yaml
+
+import sfm.cli as cli
+from fakeworld import WORLD_CONFIG, FakeWorld
+from sfm.probe import run_probe
+
+
+@pytest.fixture
+def fake_probe(monkeypatch):
+    def fake(cfg, progress=None):
+        return run_probe(cfg, http=FakeWorld().client(), sleep=lambda s: None, system_resolver=lambda h: [])
+    monkeypatch.setattr(cli, "run_probe", fake)
+
+
+def write_cfg(tmp_path, data):
+    p = tmp_path / "endpoints.yaml"
+    p.write_text(yaml.safe_dump(data))
+    return str(p)
+
+
+def eps(*names):
+    return {**WORLD_CONFIG, "failover": None, "endpoints": [e for e in WORLD_CONFIG["endpoints"] if e["name"] in names]}
+
+
+def test_exit_1_shared_fate(tmp_path, fake_probe):
+    assert cli.main(["probe", "--config", write_cfg(tmp_path, eps("publicnode", "pocket")), "--no-save", "--quiet"]) == 1
+
+
+def test_exit_0_clean(tmp_path, fake_probe):
+    assert cli.main(["probe", "--config", write_cfg(tmp_path, eps("official")), "--no-save", "--quiet"]) == 0
+
+
+def test_exit_3_partial(tmp_path, fake_probe):
+    assert cli.main(["probe", "--config", write_cfg(tmp_path, eps("official", "ankr")), "--no-save", "--quiet"]) == 3
+
+
+def test_exit_2_all_failed(tmp_path, fake_probe):
+    assert cli.main(["probe", "--config", write_cfg(tmp_path, eps("ankr", "drpc")), "--no-save", "--quiet"]) == 2
+
+
+def test_exit_2_config_error(tmp_path):
+    assert cli.main(["probe", "--config", write_cfg(tmp_path, {"version": 1, "endpoints": []})]) == 2
+
+
+def test_exit_2_missing_env(tmp_path, monkeypatch):
+    monkeypatch.delenv("NOPE_URL", raising=False)
+    cfg = {"version": 1, "endpoints": [{"name": "a", "url": "${NOPE_URL}"}]}
+    assert cli.main(["probe", "--config", write_cfg(tmp_path, cfg)]) == 2
+
+
+def test_probe_report_diff_roundtrip(tmp_path, fake_probe):
+    cfg = write_cfg(tmp_path, eps("publicnode", "pocket", "official"))
+    s1 = tmp_path / "a.json"
+    cli.main(["probe", "--config", cfg, "--json", str(s1), "--quiet"])
+    data = json.loads(s1.read_text())
+    assert data["schema"] == "sfm.snapshot.v1"
+    out = tmp_path / "r.html"
+    assert cli.main(["report", "--snapshot", str(s1), "--format", "html", "--out", str(out)]) == 0
+    assert "<table>" in out.read_text()
+    assert cli.main(["diff", str(s1), str(s1)]) == 0
+    # simulate drift: pocket loses the shared node
+    data["endpoints"][1]["identities"] = [i for i in data["endpoints"][1]["identities"] if not i["identity"].startswith("2r1F")]
+    data["findings"] = [f for f in data["findings"] if f["type"] != "shared_node"]
+    s2 = tmp_path / "b.json"
+    s2.write_text(json.dumps(data))
+    assert cli.main(["diff", str(s1), str(s2)]) == 1
