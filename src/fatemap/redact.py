@@ -8,6 +8,7 @@ Two layers, on purpose:
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from typing import Any
@@ -98,15 +99,40 @@ class Redactor:
             return out
         return obj
 
+    MIN_CHECK_LEN = 4  # shorter values would match ordinary text everywhere
+
+    def _forms(self, secret: str) -> set[str]:
+        """Every way a secret can appear in our outputs: raw, JSON-escaped, HTML-escaped."""
+        return {
+            secret,
+            json.dumps(secret)[1:-1],                      # \" \\ \uXXXX escapes (ensure_ascii)
+            json.dumps(secret, ensure_ascii=False)[1:-1],  # \" \\ escapes, raw non-ASCII
+            html.escape(secret),                           # &amp; &lt; &quot; in HTML reports
+        }
+
     def assert_clean(self, rendered: str) -> None:
-        """Fail closed: refuse to emit output that still contains a secret."""
+        """Fail closed: refuse to emit output that still contains a secret, in any encoded form."""
         if not self.enabled:
             return
         for s in self.secrets:
-            if len(s) >= 4 and s in rendered:
+            if len(s) >= self.MIN_CHECK_LEN and any(f in rendered for f in self._forms(s)):
                 raise RuntimeError("redaction failure: a configured secret survived into output")
 
+    def _assert_clean_obj(self, obj: Any) -> None:
+        """Check the structure itself, before any encoding can disguise a secret."""
+        if isinstance(obj, str):
+            self.assert_clean(obj)
+        elif isinstance(obj, list):
+            for x in obj:
+                self._assert_clean_obj(x)
+        elif isinstance(obj, dict):
+            for k, v in obj.items():
+                self._assert_clean_obj(k)
+                self._assert_clean_obj(v)
+
     def dumps(self, obj: Any, **kw: Any) -> str:
-        rendered = json.dumps(self.deep(obj), **kw)
+        clean = self.deep(obj)
+        self._assert_clean_obj(clean)
+        rendered = json.dumps(clean, **kw)
         self.assert_clean(rendered)
         return rendered

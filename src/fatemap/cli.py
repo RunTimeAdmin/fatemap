@@ -1,4 +1,4 @@
-"""fatemap command line. Exit codes: 0 clean, 1 shared fate, 2 could not complete, 3 partial."""
+"""fatemap command line. Exit codes live in exitcodes.ExitCode."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from rich.console import Console
 
 from . import __version__
 from .config import ConfigError, load_config, resolve_geo
+from .exitcodes import ExitCode
 from .graph import exit_code
 from .probe import run_probe
 from .redact import Redactor
@@ -22,7 +23,16 @@ from .snapshot import diff as snap_diff
 from .snapshot import load as snap_load
 from .snapshot import save as snap_save
 
-EXIT_CLEAN, EXIT_SHARED, EXIT_FAILED, EXIT_PARTIAL = 0, 1, 2, 3
+
+
+def _stdout_utf8() -> None:
+    """Windows consoles and pipes default to cp1252, which can't encode the − and … in reports."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        try:
+            reconfigure(encoding="utf-8")
+        except (ValueError, OSError):
+            pass
 
 
 def _parse_every(value: str) -> float:
@@ -97,16 +107,18 @@ def cmd_report(args: argparse.Namespace, console: Console) -> int:
     red = Redactor(secrets)
     text = {"md": render_markdown, "html": render_html, "json": render_json}[args.format](snap, red, args.show_hosts)
     if args.out:
-        Path(args.out).write_text(text)
+        Path(args.out).write_text(text, encoding="utf-8")
         console.print(f"Report written to {args.out}", style="dim")
     else:
+        _stdout_utf8()
         sys.stdout.write(text)
-    return EXIT_CLEAN
+    return ExitCode.CLEAN
 
 
 def cmd_diff(args: argparse.Namespace, console: Console) -> int:
     d = snap_diff(snap_load(args.old), snap_load(args.new))
     if args.json:
+        _stdout_utf8()
         sys.stdout.write(json.dumps(d, indent=2, default=str) + "\n")
     else:
         if not d["drift"]:
@@ -118,7 +130,7 @@ def cmd_diff(args: argparse.Namespace, console: Console) -> int:
         for f in d["resolved_findings"]:
             console.print(f"  - [{f['level']}] {f['detail']}", highlight=False)
         console.print(f"Score: {d['score']['old']} -> {d['score']['new']}")
-    return EXIT_SHARED if d["drift"] else EXIT_CLEAN
+    return ExitCode.SHARED if d["drift"] else ExitCode.CLEAN
 
 
 def cmd_watch(args: argparse.Namespace, console: Console) -> int:
@@ -126,7 +138,7 @@ def cmd_watch(args: argparse.Namespace, console: Console) -> int:
     state.mkdir(parents=True, exist_ok=True)
     last = state / "last.json"
     runs = 0
-    rc = EXIT_CLEAN
+    rc = ExitCode.CLEAN
     while True:
         cfg = load_config(args.config)
         red = Redactor(cfg.secrets, cfg.defaults.redact_headers, enabled=cfg.defaults.redact)
@@ -152,17 +164,20 @@ def cmd_watch(args: argparse.Namespace, console: Console) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    _stdout_utf8()
     console = Console()
     try:
         return {"probe": cmd_probe, "report": cmd_report, "diff": cmd_diff, "watch": cmd_watch}[args.cmd](args, console)
     except ConfigError as exc:
         console.print(f"[red]config error:[/red] {exc}")
-        return EXIT_FAILED
-    except (OSError, ValueError) as exc:
-        console.print(f"[red]error:[/red] {exc}")
-        return EXIT_FAILED
+        return ExitCode.FAILED
     except KeyboardInterrupt:
-        return EXIT_FAILED
+        return ExitCode.FAILED
+    except (OSError, ValueError, RuntimeError) as exc:
+        # RuntimeError is what the redactor raises when a secret survives into output.
+        # Uncaught, Python would exit 1, which CI reads as "shared fate found".
+        console.print(f"[red]error:[/red] {exc}")
+        return ExitCode.FAILED
 
 
 if __name__ == "__main__":

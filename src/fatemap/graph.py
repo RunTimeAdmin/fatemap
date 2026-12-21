@@ -19,6 +19,8 @@ from __future__ import annotations
 from itertools import combinations
 from typing import Any
 
+from .exitcodes import ExitCode
+
 W_NODE = 40.0
 W_ASN = 25.0
 W_METRO = 10.0
@@ -363,9 +365,9 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
     return [x for x in lines if not (x in seen or seen.add(x))]
 
 
-def exit_code(endpoints: list[dict], findings: list[dict], fail_on: str) -> int:
+def exit_code(endpoints: list[dict], findings: list[dict], fail_on: str) -> ExitCode:
     if not endpoints or all(e.get("status") != "ok" for e in endpoints):
-        return 2
+        return ExitCode.FAILED
     types = {
         "confirmed_shared_node": lambda f: f["type"] == "shared_node",
         "shared_asn": lambda f: f["type"] == "shared_node"
@@ -373,7 +375,7 @@ def exit_code(endpoints: list[dict], findings: list[dict], fail_on: str) -> int:
         "any_inferred": lambda f: f["type"] in ("shared_node", "shared_asn", "shared_metro"),
     }
     if any(types[fail_on](f) for f in findings):
-        return 1
+        return ExitCode.SHARED
     if any(visibility(e) in ("UNKNOWN", "OPAQUE", "PARTIAL") for e in endpoints):
-        return 3
-    return 0
+        return ExitCode.PARTIAL
+    return ExitCode.CLEAN

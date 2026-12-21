@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -134,6 +134,49 @@ def resolve_geo(value: str, base_dir: Path) -> str:
     return str(p)
 
 
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)  # `samples: true` is never meant as 1
+
+
+def _is_str_list(v: Any) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+# key -> (check, human description). Anything not listed here is rejected as unknown.
+_DEFAULT_CHECKS: dict[str, tuple[Any, str]] = {
+    "samples": (lambda v: _is_int(v) and v >= 1, "an integer >= 1"),
+    "interval_ms": (lambda v: _is_int(v) and v >= 0, "an integer >= 0"),
+    "timeout_s": (lambda v: (_is_int(v) or isinstance(v, float)) and v > 0, "a number > 0"),
+    "version_samples": (lambda v: _is_int(v) and v >= 0, "an integer >= 0"),
+    "cluster_source": (lambda v: v is None or isinstance(v, str), "an endpoint name or null"),
+    "dns": (lambda v: v in DNS_MODES, f"one of {DNS_MODES}"),
+    "asn_sources": (_is_str_list, "a list of source names"),
+    "geo": (lambda v: v in (False, None) or isinstance(v, str), "'off', 'ipapi' or a file path"),
+    "redact": (lambda v: isinstance(v, bool), "true or false"),
+    "redact_headers": (_is_str_list, "a list of header names"),
+    "probe_location": (lambda v: v is None or isinstance(v, str), "text or null"),
+}
+_POLICY_CHECKS: dict[str, tuple[Any, str]] = {
+    "fail_on": (lambda v: v in FAIL_ON_LEVELS, f"one of {FAIL_ON_LEVELS}"),
+    "known_incident_asns": (lambda v: v is None or isinstance(v, str), "a file path or null"),
+    "count_front_door": (lambda v: isinstance(v, bool), "true or false"),
+}
+assert set(_DEFAULT_CHECKS) == {f.name for f in fields(Defaults)}
+assert set(_POLICY_CHECKS) == {f.name for f in fields(Policy)}
+
+
+def _apply(section: str, raw: Any, target: Any, checks: dict[str, tuple[Any, str]]) -> None:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{section} must be a mapping")
+    for key, val in raw.items():
+        if key not in checks:  # not hasattr(): that would let `__class__` and friends through
+            raise ConfigError(f"{section}: unknown key {key!r}")
+        check, desc = checks[key]
+        if not check(val):
+            raise ConfigError(f"{section}.{key} must be {desc}, got {val!r}")
+        setattr(target, key, val)
+
+
 def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("config must be a YAML mapping")
@@ -142,20 +185,8 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
 
     secrets: list[str] = []
 
-    d_raw = data.get("defaults") or {}
-    if not isinstance(d_raw, dict):
-        raise ConfigError("defaults must be a mapping")
     defaults = Defaults()
-    for key, val in d_raw.items():
-        if not hasattr(defaults, key):
-            raise ConfigError(f"defaults: unknown key {key!r}")
-        setattr(defaults, key, val)
-    if not isinstance(defaults.samples, int) or defaults.samples < 1:
-        raise ConfigError("defaults.samples must be a positive integer")
-    if not isinstance(defaults.interval_ms, int) or defaults.interval_ms < 0:
-        raise ConfigError("defaults.interval_ms must be a non-negative integer")
-    if defaults.dns not in DNS_MODES:
-        raise ConfigError(f"defaults.dns must be one of {DNS_MODES}")
+    _apply("defaults", data.get("defaults") or {}, defaults, _DEFAULT_CHECKS)
     if "ipapi" in defaults.asn_sources:
         raise ConfigError(
             "defaults.asn_sources: 'ipapi' moved to 'defaults.geo: ipapi' (off by default; "
@@ -183,7 +214,10 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
             raise ConfigError(f"endpoints[{name}]: url must be http(s)://host/...")
         secrets.extend(_url_secrets(url))
         headers: dict[str, str] = {}
-        for hk, hv in (raw.get("headers") or {}).items():
+        headers_raw = raw.get("headers") or {}
+        if not isinstance(headers_raw, dict):
+            raise ConfigError(f"endpoints[{name}].headers must be a mapping")
+        for hk, hv in headers_raw.items():
             val = _expand(str(hv), secrets, f"endpoints[{name}].headers.{hk}")
             headers[str(hk)] = val
             if val:
@@ -200,20 +234,19 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
     failover = None
     if data.get("failover"):
         f = data["failover"]
+        if not isinstance(f, dict):
+            raise ConfigError("failover must be a mapping with primary and backups")
         primary = f.get("primary")
-        backups = list(f.get("backups") or [])
+        backups = f.get("backups") or []
+        if not isinstance(backups, list):
+            raise ConfigError("failover.backups must be a list of endpoint names")
         for n in [primary, *backups]:
             if n not in seen:
                 raise ConfigError(f"failover: {n!r} is not an endpoint name")
         failover = Failover(primary=primary, backups=backups)
 
     policy = Policy()
-    for key, val in (data.get("policy") or {}).items():
-        if not hasattr(policy, key):
-            raise ConfigError(f"policy: unknown key {key!r}")
-        setattr(policy, key, val)
-    if policy.fail_on not in FAIL_ON_LEVELS:
-        raise ConfigError(f"policy.fail_on must be one of {FAIL_ON_LEVELS}")
+    _apply("policy", data.get("policy") or {}, policy, _POLICY_CHECKS)
 
     # Longest first so the redactor replaces whole keys before fragments.
     uniq = sorted({s for s in secrets if s}, key=len, reverse=True)

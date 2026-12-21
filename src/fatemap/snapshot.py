@@ -13,13 +13,31 @@ SCHEMA = "fatemap.snapshot.v1"
 
 
 def save(snapshot: dict[str, Any], path: str | Path, redactor: Redactor) -> None:
-    Path(path).write_text(redactor.dumps(snapshot, indent=2) + "\n")
+    Path(path).write_text(redactor.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+
+
+_REQUIRED = {"schema": str, "settings": dict, "endpoints": list, "findings": list, "score": dict}
+_REQUIRED_ENDPOINT = {"name": str, "status": str, "identities": list}
 
 
 def load(path: str | Path) -> dict[str, Any]:
-    data = json.loads(Path(path).read_text())
-    if data.get("schema") != SCHEMA:
+    """Load a snapshot. A malformed file raises ValueError (exit 2), not a KeyError deep in a renderer."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}: not valid JSON ({exc.msg})") from exc
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise ValueError(f"{path}: not an {SCHEMA} file")
+    problems = [f"{k} (expected {t.__name__})" for k, t in _REQUIRED.items() if not isinstance(data.get(k), t)]
+    for i, ep in enumerate(data.get("endpoints") or []):
+        if not isinstance(ep, dict):
+            problems.append(f"endpoints[{i}] is not an object")
+            continue
+        problems += [f"endpoints[{i}].{k}" for k, t in _REQUIRED_ENDPOINT.items() if not isinstance(ep.get(k), t)]
+    if isinstance(data.get("score"), dict) and not isinstance(data["score"].get("deductions"), list):
+        problems.append("score.deductions")
+    if problems:
+        raise ValueError(f"{path}: malformed snapshot: missing or wrong type: {', '.join(problems)}")
     return data
 
 
