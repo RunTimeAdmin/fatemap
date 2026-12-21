@@ -7,10 +7,12 @@ import json
 import re
 import sys
 import time
+import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 
 from rich.console import Console
+from rich.markup import escape
 
 from . import __version__
 from .config import ConfigError, load_config, resolve_geo
@@ -38,7 +40,21 @@ def _parse_every(value: str) -> float:
     m = re.fullmatch(r"(\d+)([smhd])", value.strip())
     if not m:
         raise argparse.ArgumentTypeError("use a number plus s, m, h or d, e.g. 6h")
+    if int(m.group(1)) < 1:
+        raise argparse.ArgumentTypeError("must be at least 1s")
     return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+def _int_min(minimum: int):
+    def parse(value: str) -> int:
+        try:
+            n = int(value)
+        except ValueError:
+            n = minimum - 1
+        if n < minimum:
+            raise argparse.ArgumentTypeError(f"must be a whole number, {minimum} or more")
+        return n
+    return parse
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -48,8 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     pr = sub.add_parser("probe", help="run all layers once")
     pr.add_argument("--config", required=True)
-    pr.add_argument("--samples", type=int)
-    pr.add_argument("--interval-ms", type=int)
+    pr.add_argument("--samples", type=_int_min(1))
+    pr.add_argument("--interval-ms", type=_int_min(0))
     pr.add_argument("--json", dest="json_out", help="write the snapshot here (default: fatemap-snapshot-<time>.json)")
     pr.add_argument("--no-save", action="store_true", help="don't write a snapshot file")
     pr.add_argument("--show-hosts", action="store_true", help="show hostnames (private use only)")
@@ -79,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def cmd_probe(args: argparse.Namespace, console: Console) -> int:
     cfg = load_config(args.config)
-    if args.samples:
+    if args.samples is not None:
         cfg.defaults.samples = args.samples
     if args.interval_ms is not None:
         cfg.defaults.interval_ms = args.interval_ms
@@ -88,7 +104,7 @@ def cmd_probe(args: argparse.Namespace, console: Console) -> int:
     if args.geo:
         cfg.defaults.geo = resolve_geo(args.geo, Path.cwd())
     red = Redactor(cfg.secrets, cfg.defaults.redact_headers, enabled=cfg.defaults.redact)
-    progress = (lambda m: None) if args.quiet else (lambda m: console.print(f"[dim]… {red.text(m)}[/dim]"))
+    progress = (lambda m: None) if args.quiet else (lambda m: console.print(f"[dim]… {escape(red.text(m))}[/dim]"))
     snap = run_probe(cfg, progress=progress)
     render_terminal(snap, red, console, show_hosts=args.show_hosts)
     if not args.no_save:
@@ -114,6 +130,14 @@ def cmd_report(args: argparse.Namespace, console: Console) -> int:
     return ExitCode.CLEAN
 
 
+def _print_drift(d: dict, console: Console) -> None:
+    for c in d["changes"]:
+        console.print(f"  ~ {c}", highlight=False, markup=False)
+    for sign, key in (("+", "new_findings"), ("-", "resolved_findings")):
+        for f in d[key]:
+            console.print(f"  {sign} [{f['level']}] {f['detail']}", highlight=False, markup=False)
+
+
 def cmd_diff(args: argparse.Namespace, console: Console) -> int:
     d = snap_diff(snap_load(args.old), snap_load(args.new))
     if args.json:
@@ -122,12 +146,7 @@ def cmd_diff(args: argparse.Namespace, console: Console) -> int:
     else:
         if not d["drift"]:
             console.print("No drift.")
-        for c in d["changes"]:
-            console.print(f"  ~ {c}", highlight=False)
-        for f in d["new_findings"]:
-            console.print(f"  + [{f['level']}] {f['detail']}", highlight=False)
-        for f in d["resolved_findings"]:
-            console.print(f"  - [{f['level']}] {f['detail']}", highlight=False)
+        _print_drift(d, console)
         console.print(f"Score: {d['score']['old']} -> {d['score']['new']}")
     return ExitCode.SHARED if d["drift"] else ExitCode.CLEAN
 
@@ -137,27 +156,26 @@ def cmd_watch(args: argparse.Namespace, console: Console) -> int:
     state.mkdir(parents=True, exist_ok=True)
     last = state / "last.json"
     runs = 0
-    rc = ExitCode.CLEAN
+    drifted = False
     while True:
         cfg = load_config(args.config)
         red = Redactor(cfg.secrets, cfg.defaults.redact_headers, enabled=cfg.defaults.redact)
-        snap = run_probe(cfg)
-        rc = exit_code(snap["endpoints"], snap["findings"], cfg.policy.fail_on)
+        # Compare what gets saved, so masking alone never looks like drift.
+        snap = json.loads(red.dumps(run_probe(cfg)))
+        failed = all(e["status"] != "ok" for e in snap["endpoints"])
         if last.exists():
             d = snap_diff(snap_load(last), snap)
             stamp = datetime.now(UTC).isoformat(timespec="seconds")
             if d["drift"]:
                 console.print(f"[bold yellow]{stamp} drift detected[/]")
-                for c in d["changes"]:
-                    console.print(f"  ~ {c}", highlight=False)
-                for f in d["new_findings"]:
-                    console.print(f"  + [{f['level']}] {f['detail']}", highlight=False)
+                _print_drift(d, console)
+                drifted = True
             else:
                 console.print(f"{stamp} no drift (score {snap['score']['value']})")
         snap_save(snap, last, red)
         runs += 1
         if args.iterations and runs >= args.iterations:
-            return rc
+            return ExitCode.FAILED if failed else ExitCode.SHARED if drifted else ExitCode.CLEAN
         time.sleep(args.every)
 
 
@@ -168,14 +186,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return {"probe": cmd_probe, "report": cmd_report, "diff": cmd_diff, "watch": cmd_watch}[args.cmd](args, console)
     except ConfigError as exc:
-        console.print(f"[red]config error:[/red] {exc}")
+        console.print(f"[red]config error:[/red] {escape(str(exc))}")
         return ExitCode.FAILED
     except KeyboardInterrupt:
         return ExitCode.FAILED
     except (OSError, ValueError, RuntimeError) as exc:
         # RuntimeError is what the redactor raises when a secret survives into output.
         # Uncaught, Python would exit 1, which CI reads as "shared fate found".
-        console.print(f"[red]error:[/red] {exc}")
+        console.print(f"[red]error:[/red] {escape(str(exc))}")
+        return ExitCode.FAILED
+    except Exception as exc:  # a bug must never exit 1: CI reads that as "shared fate found"
+        where = traceback.extract_tb(exc.__traceback__)[-1]
+        # Type and place only. The message could hold a key.
+        console.print(f"[red]internal error:[/red] {type(exc).__name__} at {Path(where.filename).name}:{where.lineno}")
         return ExitCode.FAILED
 
 

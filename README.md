@@ -11,9 +11,11 @@ On August 12, 2026, a routing failure at one hosting network (TeraSwitch, AS2032
 ## Install
 
 ```bash
-pip install .            # Python 3.11+
-# or
-docker build -t fatemap . && docker run --rm -v "$PWD:/work" fatemap probe --config endpoints.yaml
+python3 -m venv .venv && . .venv/bin/activate    # Windows: py -m venv .venv; .venv\Scripts\activate
+pip install .                                    # Python 3.11+
+# or Docker. --user lets it write the snapshot; pass each key variable with -e.
+docker build -t fatemap .
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -e HELIUS_URL fatemap probe --config endpoints.yaml
 ```
 
 ## Use
@@ -23,7 +25,7 @@ Running it for a trading desk or validator team? Start with the one-page [desk r
 ```bash
 cp endpoints.example.yaml endpoints.yaml     # put keys in env vars, not in the file
 fatemap probe --config endpoints.yaml --samples 20
-fatemap report --snapshot fatemap-snapshot-*.json --format md --out report.md
+fatemap report --snapshot <snapshot>.json --format md --out report.md
 fatemap diff old.json new.json
 fatemap watch --config endpoints.yaml --every 6h   # prints drift to the terminal
 ```
@@ -39,8 +41,8 @@ Example output (offline fixtures modelled on the Dec 21, 2026 probe of public en
 
 ```
 FINDINGS
-  [CONFIRMED] publicnode, pocket are answered by the same node identity 2r1F… (share of samples:
-              publicnode 100%, pocket 20%). Same identity key means the same node, or one
+  [CONFIRMED] publicnode, pocket are answered by the same node identity 2r1F… (share of getIdentity
+              samples: publicnode 100%, pocket 20%). Same identity key means the same node, or one
               operator's fleet sharing a key.
   [CONFIRMED] official depends on AS20326 (TeraSwitch Networks) for 100% of samples, the network
               behind the 2026-08-12 incident.
@@ -49,13 +51,13 @@ FINDINGS
   [UNKNOWN]   drpc refused or failed every request (chain is not available on free plan).
 
 IN PLAIN ENGLISH
-  - 20% of pocket's traffic goes to a node your primary (publicnode) also uses.
+  - 20% of pocket's getIdentity answers came from a node your primary (publicnode) also uses.
   - official runs on AS20326 (TeraSwitch Networks), the network behind the 2026-08-12 incident.
 
 Redundancy score: 72 / 100  (fatemap v0.1 heuristic; weights not yet validated)
   -8     shared backend node (largest overlap 20%)
   -10    dependency on a network with a known past incident
-  -10.5  could not see behind 70% of endpoint traffic
+  -10.5  could not see behind 70% of samples
 ```
 
 ## Labels
@@ -75,7 +77,7 @@ Start at 100 and subtract:
 - **25** for a shared network (ASN) through *different* nodes or through front doors (CDN or gateway);
 - **10** for backends in one metro but different networks (approximate; only when a city lookup is on);
 - **10** for depending on a network with a past incident (`src/fatemap/data/incidents.yaml`);
-- up to **15** for what we couldn't see (average hidden share of traffic).
+- up to **15** for what we couldn't see (average hidden share of samples).
 
 Floor at 0. The deductions are printed next to the score. Weights are untested guesses until real teams use it. See [REVIEW.md](REVIEW.md) for why these differ slightly from the original build plan.
 
@@ -83,23 +85,25 @@ Floor at 0. The deductions are printed next to the score. Weights are untested g
 
 | Code | Meaning |
 |---|---|
-| 0 | No shared fate above `policy.fail_on`. |
-| 1 | Shared fate found. |
+| 0 | No shared fate at the `policy.fail_on` level. The default, `confirmed_shared_node`, ignores shared networks: two providers on one ASN still exit 0. Use `shared_asn` to fail on those. |
+| 1 | Shared fate found at that level. |
 | 2 | Couldn't complete: config error, unreadable snapshot, every endpoint failed, or output refused because a secret would have leaked. |
-| 3 | Partial: nothing shared among what we could see, but some endpoints were UNKNOWN, OPAQUE or only partly visible. |
+| 3 | Partial: nothing shared at that level among what we could see, but some endpoints were UNKNOWN, OPAQUE or only partly visible. |
 
-`fatemap diff` and `fatemap watch` use the same codes differently: `0` no drift, `1` drift, `2` couldn't complete. Drift means a backend node appeared or disappeared, a node's share of an endpoint's traffic moved by 10 percentage points or more, a backend or front-door network changed, or a shared-fate finding appeared or cleared.
+`fatemap diff` and `fatemap watch` use the same codes differently: `0` no drift, `1` drift, `2` couldn't complete. Drift means a backend node appeared or disappeared, a node's share of an endpoint's samples moved by 10 percentage points or more, a backend or front-door network changed, or a shared-fate finding appeared or cleared.
 
 ## Privacy and safety
 
 - **Self-hosted only.** Your endpoint list never leaves your machine.
 - **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`. No transactions, no wallets, no keys asked for.
-- **Third parties see IP addresses only.** RIPEstat, Team Cymru (over DNS-over-HTTPS) and Cloudflare/Google DoH receive the IPs and hostnames being looked up, never your URLs or keys. ip-api is contacted only if you opt in with `--geo ipapi`.
-- **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output.
+- **Third parties see IP addresses and hostnames, never URLs or keys.** RIPEstat, Team Cymru (over DNS-over-HTTPS) and Cloudflare/Google DoH receive the IPs and hostnames being looked up. Set `dns: system` to keep hostnames on your own resolver. ip-api is contacted only if you opt in with `--geo ipapi`.
+- **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value of 4 characters or more pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output.
 - Shareable reports show endpoint **names**, not hosts, unless you pass `--show-hosts`. Vendor IP addresses (front-door DNS answers, backend gossip IPs) stay in, because they are the evidence.
 - Polite by default: 20 samples, 600 ms apart, 15 s timeout, backoff on 429, stop after 3 failures. The request count is printed.
 
 ## What it can't see
+
+**`getIdentity` is only one call.** FateMap samples `getIdentity` and nothing else to learn who is answering. A provider can route that call differently from the ones you trade on. On Dec 21, 2026, PublicNode answered every single `getIdentity` from a node hidden from gossip (`2r1F…`), while batched `getIdentity` and single `minimumLedgerSlot` calls came from two other nodes that *are* in gossip. So read a shared-node finding as "these two endpoints returned the same identity", not as "this share of my traffic lands there".
 
 Nodes hidden from gossip, origins behind CDNs, shared carriers/power/buildings across different ASNs, and other regions (one vantage point). Free endpoints often differ from paid ones; run it with your own URLs.
 

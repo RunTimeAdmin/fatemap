@@ -61,8 +61,9 @@ def fetch_cluster(clients: list[RpcClient], preferred: str | None = None) -> Clu
     errors = []
     for c in ordered:
         r = c.call("getClusterNodes")
-        if r.ok and isinstance(r.result, list):
-            nodes = {n["pubkey"]: n for n in r.result if isinstance(n, dict) and n.get("pubkey")}
+        nodes = {n["pubkey"]: n for n in r.result if isinstance(n, dict) and isinstance(n.get("pubkey"), str)} \
+            if r.ok and isinstance(r.result, list) else {}
+        if nodes:  # an empty list would make every node look hidden
             return ClusterIndex(source=c.endpoint.name, nodes=nodes)
-        errors.append(f"{c.endpoint.name}: {r.error_message or r.http_status}")
+        errors.append(f"{c.endpoint.name}: {r.error_message or ('empty node list' if r.ok else r.http_status)}")
     return ClusterIndex(error="; ".join(errors) or "no endpoints")

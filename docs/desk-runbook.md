@@ -9,15 +9,22 @@ If your hostnames are themselves sensitive (a dedicated-node hostname, say), set
 
 ```bash
 git clone https://github.com/RunTimeAdmin/fatemap && cd fatemap
-pip install .                      # or: docker build -t fatemap .
+python3 -m venv .venv && . .venv/bin/activate
+pip install .
 fatemap --version
 ```
+
+Windows PowerShell: `py -m venv .venv; .venv\Scripts\Activate.ps1`, then the same `pip install .`
+
+Docker instead: `docker build -t fatemap .`, then in the steps below replace `fatemap` with
+`docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -e HELIUS_URL fatemap` (one `-e` per key variable; on Windows leave out `--user ...`).
 
 ## 2. List your endpoints (keys stay in env vars)
 
 ```bash
 cp endpoints.example.yaml endpoints.yaml     # endpoints.yaml is git-ignored
 export HELIUS_URL='https://mainnet.helius-rpc.com/?api-key=...'   # example
+# PowerShell: $env:HELIUS_URL = 'https://mainnet.helius-rpc.com/?api-key=...'
 ```
 
 Edit `endpoints.yaml`: one entry per endpoint you actually use in production, with a plain name, and `url: ${ENV_VAR}` for anything with a key. Fill in `failover:` with your real primary and backup order: that's what turns findings into "your backup lands on your primary's node." Use paid URLs, not the free public ones; they route differently.
@@ -30,16 +37,18 @@ fatemap probe --config endpoints.yaml --samples 20
 
 Run it again a few hours later, or from a second region if you have one. Pools change, so one run can miss an overlap. Default pacing is polite (600 ms between calls, backoff on 429) and the request count is printed.
 
-Exit code: `0` nothing shared, `1` shared fate found, `2` couldn't run, `3` partial (some endpoints opaque or refused).
+Exit code: `0` no shared node, `1` shared node found, `2` couldn't run, `3` partial (some endpoints opaque or refused). A shared *network* doesn't change the exit code unless you set `fail_on: shared_asn`, so read the findings too.
 
 ## 4. Read it
 
 | Label | Means |
 |---|---|
-| CONFIRMED | Two endpoints answered from the same node identity. |
+| CONFIRMED | Direct evidence: two endpoints returned the same node identity, or an endpoint's DNS address is its node's own address. |
 | STRONG | A node's advertised IP maps to a hosting network (ASN). |
 | INFERRED | A hint: vendor header, city lookup. |
 | OPAQUE / UNKNOWN | Couldn't see behind it (CDN, hidden node) or it refused. Never means "safe." |
+
+FateMap samples `getIdentity` only, and some providers answer that from a different node than the one serving your other calls. A shared node means the same identity came back, not that a set share of your traffic lands there.
 
 The score (0 to 100) is a v0.1 heuristic with untested weights. The findings matter more than the number.
 

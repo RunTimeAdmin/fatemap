@@ -22,6 +22,9 @@ dRPC refused every request but sits behind Cloudflare, so it "shared" Cloudflare
 **6. Unknown coverage is weighted by traffic share.**
 The doc subtracts by count of OPAQUE/UNKNOWN endpoints. Pocket is 80% visible and 20% hidden, which a yes/no count can't express. v0.1 averages the hidden share across endpoints.
 
+**7. `getIdentity` doesn't always name the node that serves you (found in the end-to-end audit).**
+PublicNode answers single `getIdentity` calls from `2r1F…` but serves batches and `minimumLedgerSlot` from two other nodes that are in gossip. The core trick shows which identity an endpoint returns, not where its traffic goes. Reports now say "getIdentity samples" instead of "traffic". A cross-check that fingerprints the serving node is still an open decision.
+
 With those rules, the Dec 21 scenario computes to **72/100** (the doc's mock-up showed a placeholder 62): −8 shared node (20% overlap), −10 TeraSwitch incident network, −10.5 for not seeing 70% of traffic.
 
 ## Risks to settle before charging money

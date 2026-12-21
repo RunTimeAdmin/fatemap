@@ -168,9 +168,9 @@ FINDINGS
   <span class="c">[OPAQUE]</span>    publicnode is behind a CDN (Cloudflare); origin hidden.
 
 Redundancy score: <span class="warn">76 / 100</span>  <span class="c">(v0.1 heuristic; weights not yet validated)</span></pre>
-      <p>Four of Pocket's twenty answers came from the same node identity that answered every PublicNode request. If you ran PublicNode as primary and Pocket as backup, a fifth of your "backup" traffic was landing on your primary's node.</p>
+      <p>Four of Pocket's twenty answers came from the same node identity that answered every PublicNode request. That's a lead, not a traffic measurement: <code>getIdentity</code> is one call, and a provider can serve your other calls from different nodes. When we checked later the same day, PublicNode did exactly that.</p>
       <p>We ran it again 30 minutes later. Pocket's pool rotated, never hit that node, and the score came back 85. Same setup, different answer. That's the point: one clean run isn't proof of independence, so repeat probes and raise the sample count before you trust a quiet result.</p>
-      <p class="muted" style="font-size:15px">A shared identity key means the same node, or one operator's fleet sharing a key. Either way it's shared fate. These were free public endpoints; paid plans route differently, so run it against your own URLs.</p>
+      <p class="muted" style="font-size:15px">A shared identity key means the same node, or one operator's fleet sharing a key. Either way it's worth chasing down. These were free public endpoints; paid plans route differently, so run it against your own URLs.</p>
     </section>
 
     <section id="how">
@@ -188,7 +188,7 @@ Redundancy score: <span class="warn">76 / 100</span>  <span class="c">(v0.1 heur
         <tr><td class="lab-i">INFERRED</td><td>A hint: a vendor header naming a datacenter, or a city lookup.</td></tr>
         <tr><td class="lab-o">OPAQUE / UNKNOWN</td><td>We couldn't see behind it, or it refused us. Never reported as "safe."</td></tr>
       </table>
-      <p class="muted" style="font-size:15px">Exit codes are CI-friendly: 0 nothing shared, 1 shared fate found, 2 couldn't run, 3 partial.</p>
+      <p class="muted" style="font-size:15px">Exit codes are CI-friendly: 0 no shared node, 1 shared node found, 2 couldn't run, 3 partial. Set <code>fail_on: shared_asn</code> to fail on shared networks too.</p>
 <pre class="term"><span class="c"># install</span>
 git clone https://github.com/RunTimeAdmin/fatemap &amp;&amp; cd fatemap
 pip install .
@@ -196,7 +196,7 @@ pip install .
 <span class="c"># list your endpoints; keys stay in env vars, not the file</span>
 cp endpoints.example.yaml endpoints.yaml
 fatemap probe --config endpoints.yaml --samples 20
-fatemap report --snapshot fatemap-snapshot-*.json --format md --out report.md</pre>
+fatemap report --snapshot &lt;snapshot&gt;.json --format md --out report.md</pre>
     </section>
 
     <section id="privacy">
@@ -221,6 +221,7 @@ fatemap report --snapshot fatemap-snapshot-*.json --format md --out report.md</p
       <h2>What it can't see</h2>
       <p>Honest limits, so you don't over-read a good score:</p>
       <ul class="clean">
+        <li>Which node serves your other calls. Only <code>getIdentity</code> is sampled.</li>
         <li>Nodes hidden from gossip, and origins behind CDNs.</li>
         <li>Shared carriers, power and buildings across different networks.</li>
         <li>Other regions. Results come from wherever you run it.</li>

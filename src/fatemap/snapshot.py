@@ -11,7 +11,7 @@ from .redact import Redactor
 
 SCHEMA = "fatemap.snapshot.v1"
 
-# A node both snapshots saw counts as drift when its share of an endpoint's traffic
+# A node both snapshots saw counts as drift when its share of an endpoint's samples
 # moves by at least this much (0.10 = 10 percentage points). Pools rotate, so small
 # moves are noise; a 20% -> 5% overlap change is not.
 SHARE_DRIFT = 0.10
@@ -22,7 +22,7 @@ def save(snapshot: dict[str, Any], path: str | Path, redactor: Redactor) -> None
 
 
 _REQUIRED = {"schema": str, "settings": dict, "endpoints": list, "findings": list, "score": dict}
-_REQUIRED_ENDPOINT = {"name": str, "status": str, "identities": list}
+_REQUIRED_ENDPOINT = {"name": str, "status": str, "identities": list, "samples": int}
 
 
 def load(path: str | Path) -> dict[str, Any]:
@@ -39,8 +39,18 @@ def load(path: str | Path) -> dict[str, Any]:
             problems.append(f"endpoints[{i}] is not an object")
             continue
         problems += [f"endpoints[{i}].{k}" for k, t in _REQUIRED_ENDPOINT.items() if not isinstance(ep.get(k), t)]
-    if isinstance(data.get("score"), dict) and not isinstance(data["score"].get("deductions"), list):
-        problems.append("score.deductions")
+        for j, ident in enumerate(ep["identities"] if isinstance(ep.get("identities"), list) else []):
+            if not (isinstance(ident, dict) and isinstance(ident.get("identity"), str) and isinstance(ident.get("count"), int)
+                    and isinstance(ident.get("share"), (int, float))):
+                problems.append(f"endpoints[{i}].identities[{j}]")
+    for i, f in enumerate(data["findings"] if isinstance(data.get("findings"), list) else []):
+        if not (isinstance(f, dict) and all(isinstance(f.get(k), str) for k in ("level", "type", "detail"))):
+            problems.append(f"findings[{i}]")
+    if isinstance(data.get("settings"), dict) and "samples" not in data["settings"]:
+        problems.append("settings.samples")
+    if isinstance(data.get("score"), dict):
+        problems += [f"score.{k}" for k, t in {"value": (int, float), "heuristic": str, "deductions": list}.items()
+                     if not isinstance(data["score"].get(k), t)]
     if problems:
         raise ValueError(f"{path}: malformed snapshot: missing or wrong type: {', '.join(problems)}")
     return data

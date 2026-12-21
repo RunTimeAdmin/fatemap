@@ -6,3 +6,5 @@ __pycache__/
 fatemap-snapshot-*.json
 endpoints.yaml
 .env
+build/
+dist/

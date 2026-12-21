@@ -18,6 +18,7 @@ from .dnsinfo import detect_cdn, is_synthetic, resolve_host, resolve_system
 from .graph import analyze
 from .identity import sample_identity
 from .opaque import get_slot, header_clues, sample_versions
+from .redact import Redactor
 from .rpc import RequestBudget, RpcClient
 
 MAX_FRONT_IPS = 4
@@ -44,8 +45,9 @@ def run_probe(
     lookup_http = lookup_http or http
     started = now()
     budget = RequestBudget()
+    scrub = Redactor(cfg.secrets, enabled=d.redact).text
     clients = {
-        ep.name: RpcClient(ep, http, timeout_s=d.timeout_s, sleep=sleep, budget=budget)
+        ep.name: RpcClient(ep, http, timeout_s=d.timeout_s, sleep=sleep, budget=budget, scrub=scrub)
         for ep in cfg.endpoints
     }
     cdn_data = load_cdn_data()
@@ -114,7 +116,8 @@ def run_probe(
             for ident in r["identities"]:
                 node = cluster.lookup(ident["identity"]) if cluster.nodes else None
                 if node is None:
-                    ident.update({"in_cluster": False, "gossip_ip": None, "backend": None,
+                    # None, not False: without the list we can't say a node is hidden.
+                    ident.update({"in_cluster": False if cluster.nodes else None, "gossip_ip": None, "backend": None,
                                   "location_label": "OPAQUE" if cluster.nodes else "UNKNOWN"})
                     continue
                 ident.update({"in_cluster": True, "gossip": node["gossip"], "gossip_ip": node["gossip_ip"],
@@ -125,7 +128,8 @@ def run_probe(
                     continue
                 info = asn.lookup(ip)
                 ident["backend"] = {k: info.get(k) for k in
-                                    ("asn", "prefix", "org", "city", "region", "country", "asn_by_source", "label")}
+                                    ("asn", "prefix", "org", "city", "region", "country", "registry_country",
+                                     "asn_by_source", "label")}
                 if not info.get("asn"):
                     ident["location_label"] = "UNKNOWN"
                 elif ip in front_ips and not r["front_door"]["cdn_front"] and info["label"] == "STRONG":

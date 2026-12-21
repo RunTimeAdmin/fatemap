@@ -10,7 +10,7 @@ import yaml
 
 
 def _load_bundled(name: str) -> dict[str, Any]:
-    return yaml.safe_load(resources.files("fatemap").joinpath("data", name).read_text()) or {}
+    return yaml.safe_load(resources.files("fatemap").joinpath("data", name).read_text(encoding="utf-8")) or {}
 
 
 def load_cdn_data() -> dict[str, Any]:
@@ -27,11 +27,14 @@ def load_incidents(path: str | Path | None = None, base_dir: Path | None = None)
         p = Path(path)
         if not p.is_absolute() and base_dir is not None:
             p = base_dir / p
-        data = yaml.safe_load(p.read_text()) or {}
+        data = yaml.safe_load(p.read_text(encoding="utf-8-sig")) or {}
     else:
         data = _load_bundled("incidents.yaml")
     out: dict[int, list[dict]] = {}
-    for inc in data.get("incidents") or []:
+    entries = (data.get("incidents") or []) if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not all(isinstance(i, dict) and str(i.get("asn", "")).isdigit() for i in entries):
+        raise ValueError(f"{path}: incidents must be a list of entries, each with a numeric 'asn'")
+    for inc in entries:
         rec = dict(inc)
         rec["date"] = str(rec.get("date"))
         out.setdefault(int(inc["asn"]), []).append(rec)

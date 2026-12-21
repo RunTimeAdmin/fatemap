@@ -169,6 +169,7 @@ def detect_cdn(
     for asn in front_asns:
         if asn in cdn_data["asns"]:
             signals.append(f"CDN ASN AS{asn} ({cdn_data['asns'][asn]})")
+            vendors.add(cdn_data["asns"][asn].split(" (")[0])
             strong_asn = True
         elif asn in cdn_data["mixed_asns"]:
             signals.append(f"cloud ASN AS{asn} ({cdn_data['mixed_asns'][asn]}), CDN only if other signals agree")

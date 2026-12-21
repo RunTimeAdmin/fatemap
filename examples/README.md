@@ -6,3 +6,5 @@ Two live probes of the same three public endpoints (official, PublicNode, Pocket
 - `sample-report-2026-12-21-1839Z.md`: Pocket's 20 samples landed on three other nodes and never hit `2r1F…`. No shared node found. Score 85.
 
 Same setup, different answer. Pools rotate, so one run can miss sharing that is really there. Raise `--samples` and repeat runs before trusting a clean result.
+
+**Read these with care.** Both were made before the end-to-end audit on the same day. Their "20% of pocket's traffic goes to a node your primary also uses" line overstates the evidence: later tests showed PublicNode serves other calls from different nodes than the one that answers `getIdentity`, and 0 of 58 `minimumLedgerSlot` calls to Pocket matched a PublicNode node. The country codes are where the address block is registered, not where the server is. Current versions word both differently.
