@@ -93,9 +93,38 @@ def test_publicnode_case_is_flagged_with_the_real_nodes():
 def test_shared_node_finding_says_when_the_cross_check_doubts_it():
     snap = probe(full(PUBLICNODE, POCKET))
     [f] = by_type(snap, "shared_node")
-    assert f["level"] == "CONFIRMED" and f["identity"] == SHARED_ID and f["doubted_by_cross_check"] == ["publicnode"]
+    assert f["level"] == "INFERRED" and f["identity"] == SHARED_ID and f["doubted_by_cross_check"] == ["publicnode"]
+    assert "publicnode, pocket returned the same node identity" in f["detail"]
     assert "doesn't show that your other calls share a node" in f["detail"]
     assert "did not turn up in publicnode's cross-check" in " ".join(snap["summary"])
+
+
+def doubted_trio():
+    a = crossed(ep("a", [("H", 1.0, None, None, False)]), [("S", 1.0, 7)], "differs")
+    b = ep("b", [("H", 0.5, None, None, False), ("T", 0.5, 8, None, True)])
+    c = ep("c", [("H", 1.0, None, None, False)])
+    return a, b, c
+
+
+def test_doubted_node_is_a_lead_everywhere_but_still_costs_points_and_exits_1():
+    a, b, _ = doubted_trio()
+    res = analyze([a, b], {}, {"primary": "a", "backups": ["b"]}, count_front=False)
+    text = " ".join(res["summary"])
+    assert "Treat it as a lead, not a shared node" in text
+    assert "your primary" not in text and "Largest shared group" not in text and res["largest_shared_group"] is None
+    assert res["failover"]["backups"][0]["node_doubted"] is True
+    assert res["score"]["deductions"][0]["points"] == 20.0
+    assert exit_code([a, b], res["findings"], "confirmed_shared_node") == 1
+    assert "share backend node" not in " ".join(analyze([a, b], {}, count_front=False)["summary"])
+
+
+def test_two_undisputed_endpoints_keep_a_shared_node_confirmed():
+    res = analyze(list(doubted_trio()), {}, {"primary": "c", "backups": ["b", "a"]}, count_front=False)
+    [f] = by_type(res, "shared_node")
+    assert f["level"] == "CONFIRMED" and f["doubted_by_cross_check"] == ["a"]
+    assert res["largest_shared_group"]["endpoints"] == ["b", "c"]
+    assert [x["node_doubted"] for x in res["failover"]["backups"]] == [False, True]
+    assert "50% of b's getIdentity answers came from a node your primary (c) also uses." in res["summary"]
 
 
 def test_largest_group_prefers_undisputed_evidence():

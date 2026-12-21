@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 import yaml
@@ -91,3 +92,21 @@ def test_missing_geo_file_is_config_error(tmp_path):
 def test_watch_has_no_webhook_option():
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["watch", "--config", "x.yaml", "--webhook", "https://hooks.test"])
+
+
+def test_report_uses_the_newest_snapshot_by_default(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["report"]) == 2
+    assert "no fatemap-snapshot-*.json" in " ".join(capsys.readouterr().out.split())
+    for stamp, place in (("20261221T215618Z", "newer"), ("20261220T235959Z", "older")):  # older one written last
+        snap = {"schema": "fatemap.snapshot.v1", "probe_location": place, "settings": {"samples": 1}, "endpoints": [],
+                "findings": [], "score": {"value": None, "heuristic": "x", "deductions": [], "reason": "x"}}
+        (tmp_path / f"fatemap-snapshot-{stamp}.json").write_text(json.dumps(snap), encoding="utf-8")
+    for extra in ([], ["--snapshot", "latest"]):
+        assert cli.main(["report", "--out", "r.md", *extra]) == 0
+        assert "from newer" in (tmp_path / "r.md").read_text(encoding="utf-8")
+
+
+def test_example_config_loads_without_assuming_a_primary():
+    from fatemap.config import load_config
+    assert load_config(Path(__file__).parent.parent / "endpoints.example.yaml").failover is None

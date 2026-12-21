@@ -184,7 +184,8 @@ def test_d1_one_row_builder_for_both_tables():
 
 
 def test_f4_largest_group_and_latency_rendered():
-    c, snap = world_snapshot()
+    # Without the cross-check nothing disputes the shared node, so it is the largest group.
+    c, snap = world_snapshot({**WORLD_CONFIG, "defaults": {**WORLD_CONFIG.get("defaults", {}), "cross_check": 0}})
     md = render_markdown(snap, Redactor(c.secrets))
     assert "Largest shared group: 2 of 6 endpoints (publicnode, pocket) depend on node 2r1F" in md
     assert "Median latency" in md and " ms |" in md

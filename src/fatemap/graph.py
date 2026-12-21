@@ -176,7 +176,7 @@ def analyze(
     by_name = {e["name"]: e for e in endpoints}
     ok_eps = [e for e in endpoints if e.get("status") == "ok"]
 
-    # 1. Shared backend node (CONFIRMED).
+    # 1. Shared backend node (CONFIRMED, or INFERRED when the cross-check contradicts it).
     ident_eps: dict[str, list[tuple[str, float]]] = {}
     batched = {e["name"]: {i["identity"]: i["share"] for i in cross_nodes(e)} for e in ok_eps}
     for e in ok_eps:
@@ -192,17 +192,20 @@ def analyze(
         # The identity is a fact. What it says about other calls depends on the cross-check.
         elsewhere = [n for n in names if ident not in batched[n]
                      and (by_name[n].get("cross_check") or {}).get("status") == "differs"]
+        # Still confirmed if two endpoints remain that nothing contradicts.
+        solid = len(names) - len(elsewhere) >= 2
         doubt = (f" But the cross-check on {' and '.join(elsewhere)} was answered by other nodes, so this doesn't "
                  f"show that your other calls share a node.") if elsewhere else ""
+        verb = "are answered by" if solid else "returned"
         findings.append({
-            "level": "CONFIRMED",
+            "level": "CONFIRMED" if solid else "INFERRED",
             "type": "shared_node",
             "endpoints": names,
             "identity": ident,
             "shares": {n: round(s, 4) for n, s in eps},
             "batched_shares": {n: round(batched[n][ident], 4) for n in names if ident in batched[n]},
             "doubted_by_cross_check": elsewhere,
-            "detail": f"{', '.join(names)} are answered by the same node identity {short(ident)} "
+            "detail": f"{', '.join(names)} {verb} the same node identity {short(ident)} "
                       f"(share of getIdentity samples: {shares}). Same identity key means the same node, "
                       f"or one operator's fleet sharing a key." + doubt,
         })
@@ -410,17 +413,19 @@ def analyze(
             ex = exposure(p, b, count_front)
             ex["name"] = bname
             ex["status"] = visibility(b)
+            shared = [f for f in findings if f["type"] == "shared_node" and {p["name"], bname} <= set(f["endpoints"])]
+            # True when the cross-check disputes every node these two share: a lead, not a shared node.
+            ex["node_doubted"] = bool(shared) and all({p["name"], bname} & set(f["doubted_by_cross_check"]) for f in shared)
             failover_out["backups"].append(ex)
 
     # 7. Largest shared group.
-    largest, best = None, (0, False)
+    largest = None
     for f in findings:
         if f["type"] in ("shared_node", "shared_asn") and f["level"] in STRONG_LEVELS:
-            # On a tie, evidence the cross-check doesn't dispute goes first.
-            rank = (len(f["endpoints"]), not f.get("doubted_by_cross_check"))
-            if rank > best:
-                best = rank
-                largest = {"type": f["type"], "endpoints": f["endpoints"],
+            # Count only endpoints whose cross-check doesn't dispute the link.
+            group = [n for n in f["endpoints"] if n not in f.get("doubted_by_cross_check", [])]
+            if len(group) > len(largest["endpoints"] if largest else []):
+                largest = {"type": f["type"], "endpoints": group,
                            "key": f.get("identity") or f"AS{f.get('asn')}"}
 
     # 8. Score.
@@ -497,6 +502,8 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
     lines = []
     if failover:
         for b in failover["backups"]:
+            if b.get("node_doubted"):
+                continue  # the finding below says what was shared and why it's only a lead
             if b["node_share"] > 0:
                 lines.append(f"{pct(b['node_share'])} of {b['name']}'s getIdentity answers came from a node your primary "
                              f"({failover['primary']}) also uses.")
@@ -510,9 +517,12 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
         if f["type"] == "serving_node_differs":
             lines.append(f"{f['endpoints'][0]} served the other calls we checked from different nodes than the ones getIdentity shows.")
         if f["type"] == "shared_node" and f.get("doubted_by_cross_check"):
-            lines.append(f"The node shared by {' and '.join(f['endpoints'])} did not turn up in "
+            lines.append(f"{' and '.join(f['endpoints'])} returned the same node identity, but it did not turn up in "
+                         f"{' or '.join(f['doubted_by_cross_check'])}'s cross-check. Treat it as a lead, not a shared node."
+                         if f["level"] == "INFERRED" else
+                         f"The node shared by {' and '.join(f['endpoints'])} did not turn up in "
                          f"{' or '.join(f['doubted_by_cross_check'])}'s cross-check.")
-        if f["type"] == "shared_node" and not failover:
+        if f["type"] == "shared_node" and f["level"] == "CONFIRMED" and not failover:
             lines.append(f"{' and '.join(f['endpoints'])} share backend node {short(f['identity'])}.")
         if f["type"] == "shared_asn" and f["level"] in STRONG_LEVELS:
             lines.append(f"{len(f['endpoints'])} of your {len(endpoints)} endpoints depend on AS{f['asn']} ({f['org']}).")
