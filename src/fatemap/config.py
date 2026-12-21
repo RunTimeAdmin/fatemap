@@ -244,7 +244,8 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
     defaults.geo = resolve_geo(str(defaults.geo), base_dir or Path.cwd())
 
     if defaults.cluster_source is not None and defaults.cluster_source not in seen:
-        raise ConfigError(f"defaults.cluster_source {defaults.cluster_source!r} is not an endpoint name")
+        raise ConfigError(f"defaults.cluster_source {defaults.cluster_source!r} is not one of your endpoints "
+                          f"({', '.join(e.name for e in endpoints)}). Use one of those, or null")
 
     failover = None
     if data.get("failover"):
@@ -257,7 +258,8 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
             raise ConfigError("failover.backups must be a list of endpoint names")
         for n in [primary, *backups]:
             if n not in seen:
-                raise ConfigError(f"failover: {n!r} is not an endpoint name")
+                raise ConfigError(f"failover names {n!r}, but your endpoints are {', '.join(e.name for e in endpoints)}. "
+                                  f"Use those names under failover, or delete the failover block")
         failover = Failover(primary=primary, backups=backups)
 
     policy = Policy()

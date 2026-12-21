@@ -25,6 +25,7 @@ ALLOWED_METHODS = {
     "getVersion",
     "getSlot",
     "getClusterNodes",
+    "getVoteAccounts",
     "minimumLedgerSlot",
 }
 

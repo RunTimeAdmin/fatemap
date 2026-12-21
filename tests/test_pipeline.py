@@ -82,7 +82,7 @@ def test_rpc_payloads_never_use_dict_params():
 def test_only_read_methods():
     w, _, _ = probe()
     assert {p["method"] for p in w.rpc_payloads} <= {"getIdentity", "getVersion", "getSlot", "getClusterNodes",
-                                                    "minimumLedgerSlot"}
+                                                    "minimumLedgerSlot", "getVoteAccounts"}
 
 
 def test_request_budget_recorded():

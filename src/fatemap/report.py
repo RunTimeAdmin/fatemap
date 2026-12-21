@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from .graph import pct, short, visibility
+from .graph import is_validator, pct, short, visibility
 from .redact import Redactor
 
 LEVEL_ORDER = ["CONFIRMED", "STRONG", "INFERRED", "INFO", "OPAQUE", "UNKNOWN"]
@@ -65,7 +65,8 @@ def _backend_cell(i: dict) -> str:
     if not b.get("asn"):
         return f"{i.get('gossip_ip') or '?'}  ASN unknown"
     loc = ", ".join(x for x in (b.get("city"), b.get("country")) if x)
-    return f"{i.get('gossip_ip')}  AS{b['asn']} {b.get('org') or ''}{'  ' + loc if loc else ''}  [{i.get('location_label')}]"
+    return f"{i.get('gossip_ip')}  AS{b['asn']} {b.get('org') or ''}{'  ' + loc if loc else ''}  [{i.get('location_label')}]" \
+           + (" (a staked validator's address)" if is_validator(i) else "")
 
 
 def _front_cell(ep: dict) -> str:
