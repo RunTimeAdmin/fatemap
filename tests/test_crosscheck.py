@@ -98,6 +98,12 @@ def test_shared_node_finding_says_when_the_cross_check_doubts_it():
     assert "did not turn up in publicnode's cross-check" in " ".join(snap["summary"])
 
 
+def test_largest_group_prefers_undisputed_evidence():
+    a = crossed(ep("a", [("H", 1.0, None, None, False)]), [("S", 1.0, 7)], "differs")
+    b = ep("b", [("H", 0.5, None, None, False), ("T", 0.5, 7, None, True)])
+    assert analyze([a, b], {}, count_front=False)["largest_shared_group"]["key"] == "AS7"
+
+
 def test_refused_batches_stop_after_two_and_are_reported():
     world = FakeWorld()
     snap = probe(full(POCKET, OFFICIAL), lambda r: world.requests.append(r))
@@ -325,12 +331,14 @@ def test_shared_finding_with_the_same_nodes_seen_is_drift():
 
 
 def test_front_door_finding_is_never_called_luck():
-    p, q = ep_counts({"B": 20}), ep_counts({"C": 20}, "q")
-    for e in (p, q):
-        e["front_door"] = {"asns": [9]}
-    old = {"endpoints": [{**p, "identities": ep_counts({"Z": 20})["identities"]}, q], "findings": []}
-    d = diff(old, {"endpoints": [p, q], "findings": [_finding(type="shared_asn", asn=9, identity=None)]})
-    assert d["new_findings"]
+    # Node A was only drawn in the new run, but the front door alone ties p to AS1.
+    new_p, q = ep_counts({"A": 1, "B": 19}), ep_counts({"C": 20}, "q")
+    new_p["identities"][1]["backend"] = None
+    old_p = {**new_p, "identities": ep_counts({"B": 20})["identities"]}
+    for e in (new_p, old_p):
+        e["front_door"] = {"asns": [1]}
+    f = _finding(type="shared_asn", asn=1, identity=None)
+    assert diff({"endpoints": [old_p, q], "findings": []}, {"endpoints": [new_p, q], "findings": [f]})["new_findings"] == [f]
 
 
 def test_stats_basics():

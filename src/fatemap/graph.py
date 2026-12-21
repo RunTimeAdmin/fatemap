@@ -392,10 +392,13 @@ def analyze(
             failover_out["backups"].append(ex)
 
     # 7. Largest shared group.
-    largest = None
+    largest, best = None, (0, False)
     for f in findings:
         if f["type"] in ("shared_node", "shared_asn") and f["level"] in STRONG_LEVELS:
-            if largest is None or len(f["endpoints"]) > len(largest["endpoints"]):
+            # On a tie, evidence the cross-check doesn't dispute goes first.
+            rank = (len(f["endpoints"]), not f.get("doubted_by_cross_check"))
+            if rank > best:
+                best = rank
                 largest = {"type": f["type"], "endpoints": f["endpoints"],
                            "key": f.get("identity") or f"AS{f.get('asn')}"}
 
