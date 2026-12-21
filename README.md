@@ -18,6 +18,8 @@ docker build -t fatemap . && docker run --rm -v "$PWD:/work" fatemap probe --con
 
 ## Use
 
+Running it for a trading desk or validator team? Start with the one-page [desk runbook](docs/desk-runbook.md).
+
 ```bash
 cp endpoints.example.yaml endpoints.yaml     # put keys in env vars, not in the file
 fatemap probe --config endpoints.yaml --samples 20
