@@ -236,13 +236,13 @@ Redundancy score: <span class="warn">76 / 100</span>  <span class="c">(v0.1 heur
           <ol aria-live="polite">
             <li><h3>Three vendors, three front doors</h3><p>Your config lists three URLs. DNS only tells you about the front door: a CDN or a gateway. The machine that does the work is somewhere behind it.</p><p class="says"><b class="lab-o">OPAQUE</b> A CDN front hides its origin.</p></li>
             <li><h3>Ask who's answering</h3><p>FateMap calls <code>getIdentity</code> on each endpoint, over and over, because a pool can answer from a different node each time. Here the primary names node A. No overlap with the backups yet.</p></li>
-            <li><h3>Don't take that answer on trust</h3><p>A provider can route <code>getIdentity</code> differently from your other calls. So FateMap asks again with batched <code>getIdentity</code> and <code>minimumLedgerSlot</code>. This time node B answers, and node B also serves Backup 1.</p><p class="says"><b class="lab-c">CONFIRMED</b> Two vendors, same node identity.</p></li>
+            <li><h3>Don't take that answer on trust</h3><p>A provider can route <code>getIdentity</code> differently from your other calls. So FateMap checks again with batched <code>getIdentity</code> and <code>minimumLedgerSlot</code>. In this example the batch names node B, which also serves Backup 1.</p><p class="says"><b class="lab-s">STRONG</b> The primary names different nodes depending on how you ask.<br><b class="lab-c">CONFIRMED</b> Two vendors, same node identity.</p><p class="says">Some providers refuse batches. Then the report says it couldn't check.</p></li>
             <li><h3>Find each node's address</h3><p>Solana nodes advertise an IP over gossip. <code>getClusterNodes</code> returns that public list, and FateMap looks up each identity in it. Node A isn't there, so the report says so instead of guessing.</p><p class="says"><b class="lab-o">OPAQUE</b> Node A is hidden from gossip.</p></li>
             <li><h3>Name the network it sits in</h3><p>Each IP maps to a hosting network (ASN). Nodes B and C are different machines on the same one. City lookup is optional and off by default.</p><p class="says"><b class="lab-s">STRONG</b> Advertised IP maps to AS64500.<br><b class="lab-i">INFERRED</b> The city is Dallas.</p></li>
             <li><h3>See what fails together</h3><p>Three vendors, but only two networks.</p>
               <div class="cut" hidden><span>Take one offline:</span><button type="button" data-net="west" aria-pressed="false">AS64500</button><button type="button" data-net="east" aria-pressed="false">AS64501</button></div>
               <p class="verdict">If AS64500 fails, the primary and Backup 1 go down together. Only Backup 2 still answers.</p>
-              <p>The score starts at 100 and loses points for:</p>
+              <p>With two or more endpoints answering, the score starts at 100 and loses points for:</p>
               <dl class="loses">
                 <div><dt>A shared node</dt><dd style="--w:100%">up to 40</dd></div>
                 <div><dt>A shared network</dt><dd style="--w:62.5%">25</dd></div>
@@ -259,7 +259,7 @@ Redundancy score: <span class="warn">76 / 100</span>  <span class="c">(v0.1 heur
           </div>
         </div>
       </div>
-      <p class="muted" style="font-size:15px">The vendors, nodes, addresses and AS numbers in this example are invented. The failure isn't: on August 12, 2026 the network that went down was TeraSwitch, AS20326.</p>
+      <p class="muted" style="font-size:15px">The vendors, nodes, addresses and AS numbers in this example are invented. The failure isn't: on August 12, 2026 the network that went down was TeraSwitch, AS20326. The cross-check covers those two calls, not every call you make.</p>
       <noscript><p class="muted" style="font-size:15px">With JavaScript on, this picture is a 3D model you can turn and break.</p></noscript>
       <p style="margin-top:22px">Every finding carries a label, so you know how hard the evidence is:</p>
       <table>
