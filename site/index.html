@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FateMap: find which Solana RPC providers would fail together</title>
+<meta name="description" content="FateMap is a free, self-hosted CLI that checks whether your 'independent' Solana RPC providers share a node or a hosting network. Apache-2.0.">
+<link rel="canonical" href="https://fatemap.dev/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://fatemap.dev/">
+<meta property="og:title" content="FateMap: shared-failure map for Solana RPC">
+<meta property="og:description" content="Three RPC vendors isn't redundancy if they land on the same node. A free, self-hosted CLI that shows which providers would fail together.">
+<meta property="og:image" content="https://fatemap.dev/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="FateMap: shared-failure map for Solana RPC">
+<meta name="twitter:description" content="Three RPC vendors isn't redundancy if they land on the same node. Free, self-hosted, Apache-2.0.">
+<meta name="twitter:image" content="https://fatemap.dev/og.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230d1117'/%3E%3Ccircle cx='10' cy='11' r='3' fill='%23f5a524'/%3E%3Ccircle cx='22' cy='11' r='3' fill='%23f5a524'/%3E%3Ccircle cx='16' cy='23' r='3.5' fill='%23ff5d5d'/%3E%3Cpath d='M10 11L16 23L22 11' stroke='%23f5a524' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0b0e13;
+    --panel: #11161e;
+    --line: #222a36;
+    --text: #d8dee9;
+    --muted: #8b96a8;
+    --amber: #f5a524;
+    --red: #ff5d5d;
+    --green: #5ad19a;
+    --blue: #7aa7ff;
+    --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 17px/1.6 var(--sans);
+  }
+  a { color: var(--amber); text-underline-offset: 3px; }
+  a:hover { color: #ffc35c; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+  header.top {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 22px 0; border-bottom: 1px solid var(--line);
+  }
+  .brand { font: 600 18px var(--mono); color: var(--text); text-decoration: none; letter-spacing: -0.02em; }
+  .brand span { color: var(--amber); }
+  nav a { color: var(--muted); text-decoration: none; margin-left: 22px; font-size: 15px; }
+  nav a:hover { color: var(--text); }
+
+  .hero { padding: 72px 0 40px; }
+  .eyebrow { font: 13px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin: 0 0 18px; }
+  h1 { font-size: clamp(34px, 5.4vw, 54px); line-height: 1.08; letter-spacing: -0.025em; margin: 0 0 22px; max-width: 16ch; }
+  h1 em { font-style: normal; color: var(--amber); }
+  .lede { font-size: 19px; color: #b9c2d0; max-width: 60ch; margin: 0 0 30px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .btn {
+    display: inline-block; padding: 12px 20px; border-radius: 8px; font-weight: 600; font-size: 15px;
+    text-decoration: none; border: 1px solid var(--line);
+  }
+  .btn.primary { background: var(--amber); color: #15110a; border-color: var(--amber); }
+  .btn.primary:hover { background: #ffb53d; color: #15110a; }
+  .btn.ghost { color: var(--text); }
+  .btn.ghost:hover { border-color: var(--muted); color: var(--text); }
+  .fine { font-size: 14px; color: var(--muted); margin-top: 14px; }
+
+  section { padding: 48px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 26px; letter-spacing: -0.015em; margin: 0 0 18px; }
+  h3 { font-size: 17px; margin: 0 0 6px; }
+  p { margin: 0 0 16px; max-width: 68ch; }
+  .muted { color: var(--muted); }
+
+  .incident {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px;
+    background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin: 24px 0 18px;
+  }
+  .incident div { background: var(--panel); padding: 18px 20px; }
+  .incident b { display: block; font: 600 30px var(--mono); color: var(--red); letter-spacing: -0.02em; }
+  .incident span { font-size: 14px; color: var(--muted); }
+
+  pre.term {
+    background: #07090d; border: 1px solid var(--line); border-radius: 10px;
+    padding: 18px 20px; overflow-x: auto; font: 13.5px/1.55 var(--mono); color: #c9d1dc; margin: 20px 0;
+  }
+  .term .c { color: var(--muted); }
+  .term .ok { color: var(--green); }
+  .term .bad { color: var(--red); }
+  .term .warn { color: var(--amber); }
+  .term .info { color: var(--blue); }
+
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 8px; }
+  .step { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .step .n { font: 600 13px var(--mono); color: var(--amber); }
+  .step p { font-size: 15px; color: #b9c2d0; margin: 0; }
+  .step code { font-size: 13px; }
+
+  code { font-family: var(--mono); font-size: 0.92em; background: #161c26; padding: 1px 5px; border-radius: 4px; }
+  pre code { background: none; padding: 0; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0 8px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; }
+  td:first-child { font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+  .lab-c { color: var(--red); } .lab-s { color: var(--amber); } .lab-i { color: var(--blue); } .lab-o { color: var(--muted); }
+
+  ul.clean { padding-left: 20px; margin: 0 0 16px; max-width: 68ch; }
+  ul.clean li { margin-bottom: 8px; }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+
+  footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--muted); font-size: 14px; }
+  footer p { max-width: none; margin: 0 0 6px; }
+
+  @media (max-width: 720px) {
+    .incident, .steps, .two { grid-template-columns: 1fr; }
+    nav { display: none; }
+    .hero { padding-top: 48px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/">fate<span>map</span></a>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="#privacy">Privacy</a>
+      <a href="https://github.com/RunTimeAdmin/fatemap">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <p class="eyebrow">Free CLI · Solana RPC · Apache-2.0</p>
+      <h1>Three RPC vendors isn't redundancy if they share <em>one node</em>.</h1>
+      <p class="lede">FateMap asks each of your Solana RPC endpoints which node is answering, then maps those nodes to the networks they live in. It tells you which of your "independent" providers would go down together. It runs on your machine, and your endpoint list stays there.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/RunTimeAdmin/fatemap">Get it on GitHub</a>
+        <a class="btn ghost" href="https://github.com/RunTimeAdmin/fatemap/blob/main/docs/desk-runbook.md">Read the 15-minute desk runbook</a>
+      </div>
+      <p class="fine">Python 3.11+ or Docker. Read-only RPC calls. No wallets, no keys, no account.</p>
+    </div>
+
+    <section id="why">
+      <h2>Why this exists</h2>
+      <p>On August 12, 2026, a routing failure at one hosting network, TeraSwitch (AS20326), knocked validators offline for about 33 minutes. A leaked default route, spread by a route reflector. One network, one bad afternoon.</p>
+      <div class="incident">
+        <div><b>28.83%</b><span>of staked SOL delinquent</span></div>
+        <div><b>~33 min</b><span>outage duration</span></div>
+        <div><b>~4.5 pts</b><span>short of the 33.34% finality threshold</span></div>
+      </div>
+      <p>If your primary and backup RPC both sit on a network like that, your failover plan fails with it. The trouble is that vendors don't tell you where their nodes run, and a pool can hand your backup the same machine as your primary. FateMap is how you check, instead of assuming.</p>
+      <p class="muted" style="font-size:14px">Sources: <a href="https://solanacompass.com/news/teraswitch-routing-failure-brought-solana-within-45-points-of-a-finality-halt">Solana Compass</a>, <a href="https://solanafloor.com/news/solana-hit-86-of-its-halt-threshold">SolanaFloor</a>.</p>
+    </section>
+
+    <section id="finding">
+      <h2>What it found on day one</h2>
+      <p>On December 21, 2026, we pointed FateMap at three free public endpoints: Solana's official mainnet RPC, PublicNode and Pocket Network. Twenty samples each, from one cloud box.</p>
+<pre class="term"><span class="c">$ fatemap probe --config endpoints.yaml --samples 20</span>
+
+FINDINGS
+  <span class="bad">[CONFIRMED]</span> publicnode, pocket are answered by the same node identity 2r1F…
+              (share of samples: publicnode 100%, pocket 20%)
+  <span class="bad">[CONFIRMED]</span> official depends on AS20326 (TeraSwitch Networks) for 100% of
+              samples, the network behind the 2026-08-12 incident.
+  <span class="info">[INFO]</span>      pocket's front door is in AS24940 but its backends are in
+              AS3269, AS29066.
+  <span class="c">[OPAQUE]</span>    publicnode is behind a CDN (Cloudflare); origin hidden.
+
+Redundancy score: <span class="warn">76 / 100</span>  <span class="c">(v0.1 heuristic; weights not yet validated)</span></pre>
+      <p>Four of Pocket's twenty answers came from the same node identity that answered every PublicNode request. If you ran PublicNode as primary and Pocket as backup, a fifth of your "backup" traffic was landing on your primary's node.</p>
+      <p>We ran it again 30 minutes later. Pocket's pool rotated, never hit that node, and the score came back 85. Same setup, different answer. That's the point: one clean run isn't proof of independence, so repeat probes and raise the sample count before you trust a quiet result.</p>
+      <p class="muted" style="font-size:15px">A shared identity key means the same node, or one operator's fleet sharing a key. Either way it's shared fate. These were free public endpoints; paid plans route differently, so run it against your own URLs.</p>
+    </section>
+
+    <section id="how">
+      <h2>How it works</h2>
+      <div class="steps">
+        <div class="step"><div class="n">01 · identity</div><h3>Who's answering?</h3><p>Calls <code>getIdentity</code> on each endpoint, repeatedly, to see which node keys sit behind it.</p></div>
+        <div class="step"><div class="n">02 · gossip</div><h3>Where is it?</h3><p>Finds each node in Solana's public node list (<code>getClusterNodes</code>) to get its advertised IP.</p></div>
+        <div class="step"><div class="n">03 · network</div><h3>Whose network?</h3><p>Maps IPs to hosting networks (ASNs), flags shared nodes, shared networks and known past incidents.</p></div>
+      </div>
+      <p style="margin-top:22px">Every finding carries a label, so you know how hard the evidence is:</p>
+      <table>
+        <tr><th>Label</th><th>Meaning</th></tr>
+        <tr><td class="lab-c">CONFIRMED</td><td>Direct evidence, such as two endpoints returning the same node identity.</td></tr>
+        <tr><td class="lab-s">STRONG</td><td>Solid indirect evidence, such as a node's advertised IP mapping to an ASN.</td></tr>
+        <tr><td class="lab-i">INFERRED</td><td>A hint: a vendor header naming a datacenter, or a city lookup.</td></tr>
+        <tr><td class="lab-o">OPAQUE / UNKNOWN</td><td>We couldn't see behind it, or it refused us. Never reported as "safe."</td></tr>
+      </table>
+      <p class="muted" style="font-size:15px">Exit codes are CI-friendly: 0 nothing shared, 1 shared fate found, 2 couldn't run, 3 partial.</p>
+<pre class="term"><span class="c"># install</span>
+git clone https://github.com/RunTimeAdmin/fatemap &amp;&amp; cd fatemap
+pip install .
+
+<span class="c"># list your endpoints; keys stay in env vars, not the file</span>
+cp endpoints.example.yaml endpoints.yaml
+fatemap probe --config endpoints.yaml --samples 20
+fatemap report --snapshot fatemap-snapshot-*.json --format md --out report.md</pre>
+    </section>
+
+    <section id="privacy">
+      <h2>Self-hosted. Your endpoint list stays yours.</h2>
+      <p>Your RPC URLs often carry API keys, and your provider mix is nobody's business. So there's no FateMap server to send them to.</p>
+      <div class="two">
+        <ul class="clean">
+          <li><b>Runs on your machine.</b> No account, no telemetry, no hosted service.</li>
+          <li><b>Read-only calls only:</b> <code>getIdentity</code>, <code>getVersion</code>, <code>getSlot</code>, <code>getClusterNodes</code>. No transactions, no wallets, no keys asked for.</li>
+          <li><b>Redaction everywhere.</b> URL paths, query strings and auth headers are masked in logs, snapshots and reports. If a secret survives, the tool refuses to write the output.</li>
+        </ul>
+        <ul class="clean">
+          <li><b>What does leave:</b> node IPs go to RIPEstat and Team Cymru for network lookups, and hostnames go to Cloudflare or Google DNS-over-HTTPS. Set <code>dns: system</code> to use your own resolver instead.</li>
+          <li><b>City geolocation is off by default.</b> Use a local CSV, or opt in to ip-api yourself.</li>
+          <li><b>Shareable reports</b> show endpoint names, not hosts.</li>
+        </ul>
+      </div>
+      <p class="muted" style="font-size:15px">This page loads no scripts, fonts or trackers either.</p>
+    </section>
+
+    <section id="limits">
+      <h2>What it can't see</h2>
+      <p>Honest limits, so you don't over-read a good score:</p>
+      <ul class="clean">
+        <li>Nodes hidden from gossip, and origins behind CDNs.</li>
+        <li>Shared carriers, power and buildings across different networks.</li>
+        <li>Other regions. Results come from wherever you run it.</li>
+        <li>The score is a v0.1 heuristic with untested weights. The findings matter more than the number. A good score means no shared fate was found, not that none exists.</li>
+      </ul>
+    </section>
+
+    <section id="start">
+      <h2>Run it on your own stack</h2>
+      <p>Running a trading desk or validator team? The one-page runbook gets you from install to a shareable report in about 15 minutes.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/RunTimeAdmin/fatemap/blob/main/docs/desk-runbook.md">Desk runbook</a>
+        <a class="btn ghost" href="https://github.com/RunTimeAdmin/fatemap">Source on GitHub</a>
+      </div>
+      <p class="fine">The CLI is free and Apache-2.0: probe, report, diff and a terminal-only watch. Scheduled alerting and multi-region probes are planned as separate paid self-hosted tiers.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>FateMap is an independent open-source project, not affiliated with Solana, the Solana Foundation or any RPC provider named here. Provider names describe one probe of free public endpoints on one day; results change as pools rotate.</p>
+    <p>Built by David Cooper, CCIE #14019 · <a href="https://protocol14019.com">protocol14019.com</a> · <a href="https://x.com/defiauditccie">@defiauditccie</a> · Apache-2.0</p>
+  </footer>
+</div>
+</body>
+</html>
