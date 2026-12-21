@@ -27,8 +27,8 @@ With those rules, the Dec 21 scenario computes to **72/100** (the doc's mock-up 
 ## Risks to settle before charging money
 
 - **ip-api's free tier is non-commercial and HTTP-only.** Fine for a free CLI. For paid tiers, switch city lookups to a licensed source or a local database (the planned `--offline-asn`). The HTTP call also sends IPs in cleartext.
-- **No license chosen.** LICENSE says "all rights reserved" until you pick one. The plan says the CLI is open-source, so Apache-2.0 or MIT are the usual picks.
-- **Live probing isn't verified from this build box.** Its network allowlist blocks Solana RPC hosts, RIPEstat and DoH. Everything is tested offline against fixtures shaped like the Dec 21 responses (synthetic, not byte-for-byte recordings). The live smoke test (`SFM_LIVE=1 pytest -m live`) still has to run on a machine with normal internet.
+- **License:** Apache-2.0 for the free CLI (decided Dec 21). Paid pieces (scheduled watch, alerts, multi-region) are meant to live in a separate private repo under commercial terms.
+- **Live probing was verified on Dec 21** against the official endpoint, PublicNode and Pocket (see `examples/`). Unit tests still run offline against synthetic fixtures shaped like those responses. ip-api (plain HTTP) was blocked by that box's proxy, so city came back blank there; the tool degraded as designed.
 
 ## Smaller calls I made
 

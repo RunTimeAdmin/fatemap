@@ -97,3 +97,7 @@ pip install -e ".[dev]"
 pytest                      # offline: fixtures + a mock internet
 SFM_LIVE=1 pytest -m live   # hits real public endpoints
 ```
+
+## License
+
+The CLI is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
