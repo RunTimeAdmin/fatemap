@@ -7,6 +7,8 @@ One static page, no build step, no scripts, no third-party fonts or trackers.
 
 Preview locally: open `index.html` in a browser.
 
+**Hosting:** Hostinger (shared hosting, `domains/fatemap.dev/public_html`), DNS on Hostinger, SSL and HTTPS redirect on, Hostinger CDN on. Deployed 2026-12-21 by uploading `index.html`, `og.png` and `.htaccess` (sets `DirectoryIndex index.html` so the old `default.php` placeholder never wins). To update, re-upload the changed files and clear the Hostinger cache.
+
 The GitHub links point at `RunTimeAdmin/fatemap`, which is private for now. They 404 for visitors until the repo is public.
 
 ## Repo settings (paste into GitHub)
