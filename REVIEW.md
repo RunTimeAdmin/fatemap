@@ -28,6 +28,9 @@ PublicNode answers single `getIdentity` calls from `2r1F…` but serves batches 
 **8. A score with one working endpoint meant nothing, and drift was mostly noise.**
 One endpoint scored 100, and none answering scored 85. Now there is no score below two working endpoints. Comparing two draws from the same unchanged pool reported drift 97% of the time at 20 samples; it now takes a change bigger than sampling luck explains, and that false alarm rate measures under 1%.
 
+**9. The shared-network penalty was all or nothing.**
+Any shared network cost 25 points, even at 8% overlap, so three live runs of one unchanged setup scored 60, 59 and 78. It now scales with overlap, like the shared-node penalty.
+
 With those rules, the Dec 21 scenario computes to **72/100** (the doc's mock-up showed a placeholder 62): −8 shared node (20% overlap), −10 TeraSwitch incident network, −10.5 for not seeing 70% of traffic.
 
 ## Risks to settle before charging money

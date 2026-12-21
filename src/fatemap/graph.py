@@ -115,6 +115,29 @@ def node_overlap(a: dict, b: dict) -> float:
                default=0.0)
 
 
+def asn_overlap(a: dict, b: dict, asns: set[int], count_front: bool) -> float:
+    """How much of two endpoints leans on the same networks: the smaller share per network, summed.
+
+    A front door carries every request, so it counts as a full share. Overlap from one node both
+    endpoints name is left out, because the shared-node deduction already charges it.
+    """
+    fronts = [set((e.get("front_door") or {}).get("asns", [])) if count_front else set() for e in (a, b)]
+    home = {i["identity"]: (i.get("backend") or {}).get("asn") for e in (a, b)
+            for i in [*e.get("identities", []), *cross_nodes(e)] if i.get("location_label") != "INFERRED"}
+    best = 0.0
+    for va in _views(a):
+        for vb in _views(b):
+            total = 0.0
+            for asn in asns:
+                sa, sb = (1.0 if asn in front else sum(s for i, s in v.items() if home.get(i) == asn)
+                          for v, front in ((va, fronts[0]), (vb, fronts[1])))
+                same_node = 0.0 if asn in fronts[0] | fronts[1] else \
+                    sum(min(va[i], vb[i]) for i in va.keys() & vb.keys() if home.get(i) == asn)
+                total += min(sa, sb) - same_node
+            best = max(best, total)
+    return min(best, 1.0)
+
+
 def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
     """Share of the backup's getIdentity answers that depend on something the primary also depends on.
 
@@ -217,8 +240,7 @@ def analyze(
             if info.get("asn"):
                 asn_org.setdefault(info["asn"], info.get("org"))
 
-    shared_asn_found = False
-    shared_asn_pairs: set[frozenset[str]] = set()
+    shared_asn_pairs: dict[frozenset[str], set[int]] = {}
     for asn, members in sorted(asn_groups.items()):
         if len(members) < 2:
             continue
@@ -263,9 +285,8 @@ def analyze(
                       + (f" Possibly also {', '.join(unsure)} (sources disagree on the network)." if unsure else ""),
         })
         if level in STRONG_LEVELS:
-            shared_asn_found = True
             for a, b in combinations(names, 2):
-                shared_asn_pairs.add(frozenset((a, b)))
+                shared_asn_pairs.setdefault(frozenset((a, b)), set()).add(asn)
 
     # 3. Shared metro, only between endpoints that don't already share an ASN.
     metro_found = False
@@ -407,8 +428,11 @@ def analyze(
     if max_node_overlap > 0:
         deductions.append({"points": round(W_NODE * max_node_overlap, 1),
                            "reason": f"shared backend node (largest overlap {pct(max_node_overlap)})"})
-    if shared_asn_found:
-        deductions.append({"points": W_ASN, "reason": "shared network (ASN) across endpoints"})
+    max_asn_overlap = max((asn_overlap(*(by_name[n] for n in sorted(pair)), asns, count_front)
+                           for pair, asns in shared_asn_pairs.items()), default=0.0)
+    if max_asn_overlap > 0:
+        deductions.append({"points": round(W_ASN * max_asn_overlap, 1),
+                           "reason": f"shared network (largest overlap {pct(max_asn_overlap)})"})
     if metro_found:
         deductions.append({"points": W_METRO, "reason": "backends share a metro in different networks (approximate)"})
     if incident_hit:

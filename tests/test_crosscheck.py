@@ -206,6 +206,7 @@ def test_network_only_the_cross_check_saw_counts_as_shared_and_as_incident():
     res = analyze([a, b], {7: [{"asn": 7, "name": "N", "date": "D", "summary": "s"}]}, count_front=False)
     [f] = by_type(res, "shared_asn")
     assert "a: backend 100% of batched calls" in f["detail"] and f["org"]
+    assert any(d["points"] == 25 for d in res["score"]["deductions"])  # full overlap, seen only in batches
     assert any("for 100% of batched calls" in x["detail"] for x in by_type(res, "incident_network"))
     assert exit_code([a, b], res["findings"], "confirmed_shared_node") == 3  # a shared network still doesn't fail CI
 

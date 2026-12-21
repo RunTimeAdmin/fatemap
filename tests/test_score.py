@@ -104,3 +104,36 @@ def test_failover_exposure():
     b = res["failover"]["backups"][0]
     assert b["node_share"] == 0.2
     assert any("20% of pk's getIdentity answers came from a node your primary" in s for s in res["summary"])
+
+
+def _net(eps, **kw):
+    return deductions(analyze(eps, {}, **{"count_front": False, **kw})).get("shared network")
+
+
+def test_shared_network_is_scaled_by_overlap():
+    a = ep("a", [("A", 1.0, 7, "X", True)])
+    assert _net([a, ep("b", [("B", 0.1, 7, "Y", True), ("C", 0.9, 8, "Z", True)])]) == 2.5
+    # two shared networks add up; the worst pair counts, not the sum of pairs
+    b = ep("b", [("B", 0.4, 7, "Y", True), ("C", 0.6, 8, "Z", True)])
+    c = ep("c", [("D", 0.4, 7, "Y", True), ("E", 0.2, 8, "Z", True), ("F", 0.4, 9, "W", True)])
+    assert _net([b, c]) == 15.0
+    assert _net([a, b, c]) == 15.0
+
+
+def test_front_door_counts_as_a_full_share():
+    a = ep("a", [("A", 1.0, 1, "X", True)], [7])
+    assert _net([a, ep("b", [("B", 1.0, 2, "Y", True)], [7])], count_front=True) == 25.0
+    assert _net([a, ep("b", [("B", 0.2, 7, "Y", True), ("C", 0.8, 2, "Y", True)])], count_front=True) == 5.0
+
+
+def test_network_share_of_a_common_node_is_not_charged_twice():
+    a = ep("a", [("S", 0.5, 7, "X", True), ("A", 0.5, 7, "X", True)])
+    b = ep("b", [("S", 0.5, 7, "X", True), ("B", 0.5, 7, "X", True)])
+    d = deductions(analyze([a, b], {}, count_front=False))
+    assert d["shared backend node"] == 20.0 and d["shared network"] == 12.5
+
+
+def test_uncertain_locations_do_not_add_to_network_overlap():
+    b = ep("b", [("B", 0.2, 7, "Y", True), ("C", 0.8, 7, "Y", True)])
+    b["identities"][1]["location_label"] = "INFERRED"
+    assert _net([ep("a", [("A", 1.0, 7, "X", True)]), b]) == 5.0
