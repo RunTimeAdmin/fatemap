@@ -29,7 +29,7 @@ Running it for a trading desk or validator team? Start with the one-page [desk r
 ```bash
 cp endpoints.example.yaml endpoints.yaml     # put keys in env vars, not in the file
 fatemap probe --config endpoints.yaml --samples 20
-fatemap report --snapshot <snapshot>.json --format md --out report.md
+fatemap report --out report.md               # uses the newest snapshot in this folder; or --snapshot FILE
 fatemap diff old.json new.json
 fatemap watch --config endpoints.yaml --every 6h   # prints drift to the terminal
 ```
@@ -41,28 +41,32 @@ fatemap watch --config endpoints.yaml --every 6h   # prints drift to the termina
 - `--geo path/to/geo.csv` (or `defaults.geo: path`): a local file, rows of `network,city,country`, e.g. `208.91.111.0/24,Pittsburgh,US`. Nothing leaves your machine. Longest prefix wins.
 - `--geo ipapi`: uses ip-api.com. Its free tier is **non-commercial only**, plain HTTP (the IPs go out unencrypted) and limited to 45 requests a minute. Fine for a personal check; don't use it for commercial work without a paid ip-api plan.
 
-Example output (offline fixtures modelled on the Dec 21, 2026 probe of public endpoints):
+Example output, trimmed from a live run against three free public endpoints on Dec 21, 2026 ([full report](examples/sample-report-2026-12-21-2155Z.md)):
 
 ```
 FINDINGS
-  [CONFIRMED] publicnode, pocket are answered by the same node identity 2r1F… (share of getIdentity
-              samples: publicnode 100%, pocket 20%). Same identity key means the same node, or one
-              operator's fleet sharing a key.
   [CONFIRMED] official depends on AS20326 (TeraSwitch Networks) for 100% of samples, the network
               behind the 2026-08-12 incident.
-  [INFO]      pocket's front door is in AS24940 but its backends are in AS3269, AS29066.
-  [OPAQUE]    publicnode is behind a CDN (Cloudflare); origin hidden.
-  [UNKNOWN]   drpc refused or failed every request (chain is not available on free plan).
+  [STRONG]    publicnode names different nodes depending on how you ask. Plain getIdentity: 2r1F…
+              100% (not in the public node list). Batched getIdentity: 37D1… 50% (AS395201 ALLNODES),
+              DgRL… 50% (AS395201 ALLNODES). [...] Don't read its getIdentity shares as where your
+              calls go.
+  [STRONG]    AS395201 (ALLNODES) is a dependency of 2 endpoints. pocket: backend 5% of samples;
+              publicnode: backend 100% of batched calls.
+  [INFERRED]  publicnode, pocket returned the same node identity 2r1F… (share of getIdentity samples:
+              publicnode 100%, pocket 30%). [...] But the cross-check on publicnode was answered by
+              other nodes, so this doesn't show that your other calls share a node.
+  [UNKNOWN]   Couldn't check whether pocket's other calls reach the nodes that answer getIdentity
+              (batched calls failed: invalid request [...]).
 
-IN PLAIN ENGLISH
-  - 20% of pocket's getIdentity answers came from a node your primary (publicnode) also uses.
-  - official runs on AS20326 (TeraSwitch Networks), the network behind the 2026-08-12 incident.
-
-Redundancy score: 72 / 100  (fatemap v0.1 heuristic; weights not yet validated)
-  -8     shared backend node (largest overlap 20%)
-  -10    dependency on a network with a known past incident
-  -10.5  could not see behind 70% of samples
+Redundancy score: 70 / 100  (fatemap v0.1 heuristic; weights not yet validated)
+  -12   shared backend node (largest overlap 30%)
+  -1.2  shared network (largest overlap 5%)
+  -10   dependency on a network with a known past incident
+  -6.5  could not see behind 43% of samples
 ```
+
+The INFERRED line is why the cross-check exists. Without it, you'd read this as "Pocket lands on PublicNode's node". The identity did match, so the finding stays and still costs points, but as a lead and not a confirmed shared node.
 
 ## The cross-check
 
@@ -78,15 +82,15 @@ In between the `getIdentity` samples, FateMap asks two more questions:
 | `too_few` | Not enough answers to tell. Raise `--samples`. |
 | `unavailable` | The provider refuses batches (Pocket does). Reported as "couldn't check", never as a pass. |
 
-Nodes found only by the cross-check are located like any other. If two endpoints name the same one, that's a shared node, and it counts toward the score and the exit code. If two endpoints only share a fingerprint, that's an INFERRED hint and doesn't affect the score: two nodes built from one snapshot can match.
+Nodes found only by the cross-check are located like any other. If two endpoints name the same one, that's a shared node, and it counts toward the score and the exit code. If two endpoints share an identity but the cross-check on one of them is answered by other nodes, the finding drops from CONFIRMED to INFERRED. It still costs points and still exits 1, because a node in common is worth a look. If two endpoints only share a fingerprint, that's an INFERRED hint and doesn't affect the score: two nodes built from one snapshot can match.
 
 ## Labels
 
 | Label | Meaning |
 |---|---|
-| CONFIRMED | Direct evidence, e.g. two endpoints returned the same node identity. |
+| CONFIRMED | Direct evidence, e.g. two endpoints returned the same node identity and no cross-check contradicts it. |
 | STRONG | Solid indirect evidence, e.g. the node's advertised gossip IP maps to an ASN. |
-| INFERRED | A hint, e.g. a vendor header naming a datacenter, or city-level geolocation. |
+| INFERRED | A hint, e.g. a vendor header naming a datacenter, city-level geolocation, or a shared node identity the cross-check contradicts. |
 | OPAQUE / UNKNOWN | We couldn't see behind it, or it refused us. Never reported as "safe." |
 
 ## Scoring (v0.1 heuristic)

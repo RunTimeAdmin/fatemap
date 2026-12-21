@@ -208,19 +208,25 @@
       <p>On December 21, 2026, we pointed FateMap at three free public endpoints: Solana's official mainnet RPC, PublicNode and Pocket Network. Twenty samples each, from one cloud box.</p>
 <pre class="term"><span class="c">$ fatemap probe --config endpoints.yaml --samples 20</span>
 
-FINDINGS
-  <span class="bad">[CONFIRMED]</span> publicnode, pocket are answered by the same node identity 2r1F…
-              (share of samples: publicnode 100%, pocket 20%)
+FINDINGS <span class="c">(trimmed)</span>
   <span class="bad">[CONFIRMED]</span> official depends on AS20326 (TeraSwitch Networks) for 100% of
               samples, the network behind the 2026-08-12 incident.
-  <span class="info">[INFO]</span>      pocket's front door is in AS24940 but its backends are in
-              AS3269, AS29066.
-  <span class="c">[OPAQUE]</span>    publicnode is behind a CDN (Cloudflare); origin hidden.
+  <span class="warn">[STRONG]</span>    publicnode names different nodes depending on how you ask.
+              Plain getIdentity: 2r1F… 100% (not in the public node list).
+              Batched getIdentity: 37D1… 50%, DgRL… 50% (both AS395201 ALLNODES).
+  <span class="warn">[STRONG]</span>    AS395201 (ALLNODES) is a dependency of 2 endpoints.
+              pocket: backend 5% of samples; publicnode: backend 100% of
+              batched calls.
+  <span class="info">[INFERRED]</span>  publicnode, pocket returned the same node identity 2r1F…
+              But the cross-check on publicnode was answered by other nodes, so
+              this doesn't show that your other calls share a node.
+  <span class="c">[UNKNOWN]</span>   Couldn't check whether pocket's other calls reach the nodes that
+              answer getIdentity (batched calls failed).
 
-Redundancy score: <span class="warn">76 / 100</span>  <span class="c">(v0.1 heuristic; weights not yet validated)</span></pre>
-      <p>Four of Pocket's twenty answers came from the same node identity that answered every PublicNode request. That's a lead, not a traffic measurement: <code>getIdentity</code> is one call, and a provider can serve your other calls from different nodes. When we checked later the same day, PublicNode did exactly that.</p>
-      <p>We ran it again 30 minutes later. Pocket's pool rotated, never hit that node, and the score came back 85. Same setup, different answer. That's the point: one clean run isn't proof of independence, so repeat probes and raise the sample count before you trust a quiet result.</p>
-      <p class="muted" style="font-size:15px">A shared identity key means the same node, or one operator's fleet sharing a key. Either way it's worth chasing down. These were free public endpoints; paid plans route differently, so run it against your own URLs.</p>
+Redundancy score: <span class="warn">70 / 100</span>  <span class="c">(v0.1 heuristic; weights not yet validated)</span></pre>
+      <p>The obvious reading was wrong. Pocket and PublicNode returned the same node identity, which looks like a shared machine. Our first version stopped there. Then we asked PublicNode for more than its name, and two other nodes answered. A matching identity is a lead, not proof of where your calls go.</p>
+      <p>What did hold up: the official endpoint sits on the network behind the August outage, and PublicNode's real answers came from Allnodes' network, where one of Pocket's twenty also landed. Pocket refuses the cross-check, so FateMap says it couldn't check instead of giving it a pass.</p>
+      <p class="muted" style="font-size:15px">Pools rotate, so repeat runs give different answers. Raise the sample count before you trust a quiet result. These were free public endpoints; paid plans can route differently, so run it against your own URLs.</p>
     </section>
 
     <section id="how">
@@ -264,9 +270,9 @@ Redundancy score: <span class="warn">76 / 100</span>  <span class="c">(v0.1 heur
       <p style="margin-top:22px">Every finding carries a label, so you know how hard the evidence is:</p>
       <table>
         <tr><th>Label</th><th>Meaning</th></tr>
-        <tr><td class="lab-c">CONFIRMED</td><td>Direct evidence, such as two endpoints returning the same node identity.</td></tr>
+        <tr><td class="lab-c">CONFIRMED</td><td>Direct evidence, such as two endpoints returning the same node identity with no cross-check against it.</td></tr>
         <tr><td class="lab-s">STRONG</td><td>Solid indirect evidence, such as a node's advertised IP mapping to an ASN.</td></tr>
-        <tr><td class="lab-i">INFERRED</td><td>A hint: a vendor header naming a datacenter, or a city lookup.</td></tr>
+        <tr><td class="lab-i">INFERRED</td><td>A hint: a vendor header naming a datacenter, a city lookup, or a shared identity the cross-check contradicts.</td></tr>
         <tr><td class="lab-o">OPAQUE / UNKNOWN</td><td>We couldn't see behind it, or it refused us. Never reported as "safe."</td></tr>
       </table>
       <p class="muted" style="font-size:15px">Exit codes are CI-friendly: 0 no shared node, 1 shared node found, 2 couldn't run, 3 partial. Set <code>fail_on: shared_asn</code> to fail on shared networks too.</p>
@@ -277,7 +283,7 @@ pip install .
 <span class="c"># list your endpoints; keys stay in env vars, not the file</span>
 cp endpoints.example.yaml endpoints.yaml
 fatemap probe --config endpoints.yaml --samples 20
-fatemap report --snapshot &lt;snapshot&gt;.json --format md --out report.md</pre>
+fatemap report --out report.md</pre>
     </section>
 
     <section id="privacy">

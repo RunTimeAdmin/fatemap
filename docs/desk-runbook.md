@@ -27,7 +27,7 @@ export HELIUS_URL='https://mainnet.helius-rpc.com/?api-key=...'   # example
 # PowerShell: $env:HELIUS_URL = 'https://mainnet.helius-rpc.com/?api-key=...'
 ```
 
-Edit `endpoints.yaml`: one entry per endpoint you actually use in production, with a plain name, and `url: ${ENV_VAR}` for anything with a key. Fill in `failover:` with your real primary and backup order: that's what turns findings into "your backup lands on your primary's node." Use paid URLs, not the free public ones; they route differently.
+Edit `endpoints.yaml`: one entry per endpoint you actually use in production, with a plain name, and `url: ${ENV_VAR}` for anything with a key. Uncomment `failover:` and fill it in with your real primary and backup order: that's what turns findings into "your backup lands on your primary's node." Use paid URLs, not the free public ones; they route differently.
 
 ## 3. Probe (run it twice)
 
@@ -43,9 +43,9 @@ Exit code: `0` no shared node, `1` shared node found, `2` couldn't run, `3` part
 
 | Label | Means |
 |---|---|
-| CONFIRMED | Direct evidence: two endpoints returned the same node identity, or an endpoint's DNS address is its node's own address. |
+| CONFIRMED | Direct evidence: two endpoints returned the same node identity and no cross-check contradicts it, or an endpoint's DNS address is its node's own address. |
 | STRONG | A node's advertised IP maps to a hosting network (ASN). |
-| INFERRED | A hint: vendor header, city lookup. |
+| INFERRED | A hint: vendor header, city lookup, or a shared node identity the cross-check contradicts. |
 | OPAQUE / UNKNOWN | Couldn't see behind it (CDN, hidden node) or it refused. Never means "safe." |
 
 Some providers answer `getIdentity` from a different node than the one serving your other calls. FateMap cross-checks for that and says so ("names different nodes depending on how you ask"). If a provider refuses batched calls, it says it couldn't check. A shared node means the same identity came back, not that a set share of your traffic lands there.
@@ -54,10 +54,10 @@ The score (0 to 100) is a v0.1 heuristic with untested weights, and there is non
 
 ## 5. Make a shareable copy (optional)
 
-Use the snapshot file name printed at the end of each probe.
+`report` uses the newest snapshot in the folder (or pass `--snapshot FILE`). For `diff`, use the file names printed at the end of each probe.
 
 ```bash
-fatemap report --snapshot <snapshot>.json --format md --out report.md --config endpoints.yaml
+fatemap report --out report.md --config endpoints.yaml
 fatemap diff first-snapshot.json second-snapshot.json
 ```
 

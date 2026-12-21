@@ -16,9 +16,11 @@ defaults:
   redact_headers: []        # extra header names to mask
   probe_location: null      # free-text label, e.g. "austin-office"
 
-failover:                   # optional: declared order, used for failover exposure
-  primary: publicnode
-  backups: [pocket, official]
+# Optional: which endpoint you use first and what you fail over to. Uncomment and use your own names;
+# the report then says how much of each backup depends on the same things as your primary.
+# failover:
+#   primary: official
+#   backups: [publicnode, pocket]
 
 endpoints:
   - name: official

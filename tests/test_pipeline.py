@@ -43,7 +43,7 @@ def test_reproduces_dec21_findings():
         assert eps[n]["status"] == "unknown"
 
     types = {(f["type"], f["level"]) for f in snap["findings"]}
-    assert ("shared_node", "CONFIRMED") in types
+    assert ("shared_node", "INFERRED") in types  # publicnode's cross-check names other nodes
     assert any(t == "incident_network" for t, _ in types)
     assert ("front_differs", "INFO") in types
     assert ("hidden_node", "OPAQUE") in types

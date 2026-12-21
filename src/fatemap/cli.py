@@ -74,7 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--quiet", action="store_true")
 
     rp = sub.add_parser("report", help="build a shareable report from a snapshot")
-    rp.add_argument("--snapshot", required=True)
+    rp.add_argument("--snapshot", default="latest",
+                    help="snapshot file, or latest (the default): the newest fatemap-snapshot-*.json in this folder")
     rp.add_argument("--format", choices=["md", "html", "json"], default="md")
     rp.add_argument("--out")
     rp.add_argument("--show-hosts", action="store_true")
@@ -111,11 +112,22 @@ def cmd_probe(args: argparse.Namespace, console: Console) -> int:
         out = args.json_out or f"fatemap-snapshot-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.json"
         snap_save(snap, out, red)
         console.print(f"Snapshot saved to {out}", style="dim")
+        if not args.json_out:
+            console.print("To make a shareable report from it: fatemap report --out report.md", style="dim")
     return exit_code(snap["endpoints"], snap["findings"], cfg.policy.fail_on)
 
 
+def _latest_snapshot() -> Path:
+    # The name holds a UTC timestamp, so the last name is the newest. File times change when files are copied.
+    files = sorted(Path.cwd().glob("fatemap-snapshot-*.json"))
+    if not files:
+        raise ValueError("no fatemap-snapshot-*.json in this folder. Run fatemap probe first, or pass --snapshot FILE")
+    return files[-1]
+
+
 def cmd_report(args: argparse.Namespace, console: Console) -> int:
-    snap = snap_load(args.snapshot)
+    path = _latest_snapshot() if args.snapshot == "latest" else args.snapshot
+    snap = snap_load(path)
     secrets: list[str] = []
     if args.config:
         secrets = load_config(args.config).secrets
@@ -123,7 +135,7 @@ def cmd_report(args: argparse.Namespace, console: Console) -> int:
     text = {"md": render_markdown, "html": render_html, "json": render_json}[args.format](snap, red, args.show_hosts)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
-        console.print(f"Report written to {args.out}", style="dim")
+        console.print(f"Report on {Path(path).name} written to {args.out}", style="dim")
     else:
         _stdout_utf8()
         sys.stdout.write(text)
