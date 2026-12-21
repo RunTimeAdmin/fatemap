@@ -58,4 +58,6 @@ The report shows your endpoint names, not hosts, and scrubs every value pulled f
 
 Fill in the four-question feedback form we sent you. Five minutes.
 
-Trouble? `fatemap probe ... --quiet` for less noise; [contact line].
+Trouble? `fatemap probe ... --quiet` for less noise.
+
+Questions: David Cooper, CCIE #14019 · https://protocol14019.com · X [@defiauditccie](https://x.com/defiauditccie)
