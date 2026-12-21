@@ -199,7 +199,8 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
             hidden = "" if b.get("asn_complete", True) else "; part of the path is hidden"
             out.append(f"- {b['name']}: {pct(b['node_share'])} of getIdentity samples on a node the primary uses"
                        f"{' (a lead only: the cross-check disputes it)' if b.get('node_doubted') else ''}; "
-                       f"{floor}{pct(b['asn_share'])} on a network the primary depends on ({b['status']}{hidden}).")
+                       f"{floor}{pct(b['asn_share'])} on a network the primary depends on ({b['status']}{hidden})"
+                       f"{'. Overlap: ' + ', '.join(f'{n} ({h})' for n, h in b['asn_via'].items()) if b.get('asn_via') else ''}.")
             if b.get("cross_node_share") is not None:
                 out.append(f"- {b['name']}, asked in batches: {pct(b['cross_node_share'])} on a node the primary uses, "
                            f"at least {pct(b['cross_asn_share'])} on a network it depends on.")
