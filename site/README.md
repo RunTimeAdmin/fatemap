@@ -1,13 +1,23 @@
 # fatemap.dev landing page
 
-One static page, no build step, no scripts, no third-party fonts or trackers.
+One static page, no build step, no trackers, and nothing loaded from other sites.
 
-- `index.html`: the page (inline CSS).
+- `index.html`: the page (inline CSS and a small inline script that starts the 3D diagram).
+- `how.js`: the 3D "How it works" diagram. Plain JavaScript; the example it shows is a block of data at the top.
+- `vendor/three.min.js`: our own copy of [three.js](https://threejs.org) 0.186.1 (MIT, see `vendor/three-LICENSE.txt`), cut down to the parts `how.js` uses.
+- `how-it-works.svg`: the still version. The page shows it when a visitor prefers reduced motion or has no JavaScript or WebGL, and the main README uses it too.
 - `og.png`: 1280x640 social preview image, used for Open Graph/Twitter cards and as the GitHub social preview.
 
-Preview locally: open `index.html` in a browser.
+Preview locally: run `python3 -m http.server` in this folder and open http://localhost:8000. Opening the file directly shows the still picture, because browsers block script modules on `file://`.
 
-**Hosting:** Hostinger (shared hosting, `domains/fatemap.dev/public_html`), DNS on Hostinger, SSL and HTTPS redirect on, Hostinger CDN on. Deployed 2026-12-21 by uploading `index.html`, `og.png` and `.htaccess` (sets `DirectoryIndex index.html` so the old `default.php` placeholder never wins). To update, re-upload the changed files and clear the Hostinger cache.
+If `how.js` starts using another part of three.js, rebuild the vendor file. `entry.js` is one line, `export { ...every THREE name how.js uses } from "three"`:
+
+```bash
+npm install three@0.186.1 esbuild
+npx esbuild entry.js --bundle --minify --format=esm --legal-comments=inline --outfile=vendor/three.min.js
+```
+
+**Hosting:** Hostinger (shared hosting, `domains/fatemap.dev/public_html`), DNS on Hostinger, SSL and HTTPS redirect on, Hostinger CDN on. Deployed 2026-12-21 by uploading `index.html`, `og.png` and `.htaccess` (sets `DirectoryIndex index.html` so the old `default.php` placeholder never wins). To update, re-upload the changed files (keep the `vendor/` folder) and clear the Hostinger cache.
 
 The GitHub links point at `RunTimeAdmin/fatemap`, which is private for now. They 404 for visitors until the repo is public.
 

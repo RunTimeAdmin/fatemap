@@ -8,6 +8,10 @@ You pay three RPC vendors and call it redundancy. But which machine actually ans
 
 On August 12, 2026, a routing failure at one hosting network (TeraSwitch, AS20326) took 28.83% of staked SOL offline for about 33 minutes. If your RPC providers all lean on one network like that, you want to know before the next one.
 
+![How FateMap works: three vendors traced through front doors, node identities and gossip addresses to two hosting networks. The primary and Backup 1 share a node and a network, so they fail together.](site/how-it-works.svg)
+
+*Invented example. [fatemap.dev](https://fatemap.dev/#how) has a 3D version you can turn and break.*
+
 ## Install
 
 ```bash
