@@ -55,7 +55,7 @@ def test_reproduces_dec21_findings():
 
     assert exit_code(snap["endpoints"], snap["findings"], cfg.policy.fail_on) == 1
     assert 0 <= snap["score"]["value"] <= 100
-    assert snap["cluster"]["node_count"] == 5
+    assert snap["cluster"]["node_count"] == 7
 
 
 def test_refused_endpoint_not_counted_in_shared_network():
@@ -81,7 +81,8 @@ def test_rpc_payloads_never_use_dict_params():
 
 def test_only_read_methods():
     w, _, _ = probe()
-    assert {p["method"] for p in w.rpc_payloads} <= {"getIdentity", "getVersion", "getSlot", "getClusterNodes"}
+    assert {p["method"] for p in w.rpc_payloads} <= {"getIdentity", "getVersion", "getSlot", "getClusterNodes",
+                                                    "minimumLedgerSlot"}
 
 
 def test_request_budget_recorded():

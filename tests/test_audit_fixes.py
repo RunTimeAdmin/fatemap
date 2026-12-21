@@ -123,7 +123,7 @@ def test_bad_incident_file_exits_2(run_cli):
     (("findings",), [{}]), (("score", "value"), None), (("score", "heuristic"), None),
 ])
 def test_damaged_snapshot_is_rejected(tmp_path, path, value):
-    snap = probe(config(OFFICIAL))
+    snap = probe(config(OFFICIAL, POCKET))
     target = snap
     for k in path[:-1]:
         target = target[k]
@@ -500,12 +500,13 @@ def test_findings_are_listed_strongest_first():
 
 @pytest.mark.parametrize("change, text", [
     (lambda e: e.update(status="unknown", identities=[]), "visibility VISIBLE -> UNKNOWN"),
-    (lambda e: e["identities"][0]["backend"].update(asn=1), "backend networks {AS20326} -> {AS1}"),
+    (lambda e: e["identities"][0]["backend"].update(asn=1), "node 8KsLxSS7… moved from AS20326 to AS1"),
     (lambda e: e["front_door"].update(asns=[1]), "front door {AS20326} -> {AS1}"),
-    (lambda e: e.update(identities=[]), "no longer seen"),
+    (lambda e: e["identities"][0].update(identity="Z" * 44), "nodes changed: 8KsLxSS7… 100% -> 0%, ZZZZZZZZ… 0% -> 100%"),
+    (lambda e: e["cross_check"]["nodes"][0].update(identity="Z" * 44), "nodes answering batched calls changed: 8KsLxSS7…"),
 ])
 def test_each_kind_of_drift(change, text):
-    old = probe(config(OFFICIAL))
+    old = probe({**config(OFFICIAL), "defaults": {"samples": 20, "interval_ms": 0}})
     new = json.loads(json.dumps(old))
     change(new["endpoints"][0])
     d = diff(old, new)

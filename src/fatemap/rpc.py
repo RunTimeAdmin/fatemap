@@ -25,6 +25,7 @@ ALLOWED_METHODS = {
     "getVersion",
     "getSlot",
     "getClusterNodes",
+    "minimumLedgerSlot",
 }
 
 # Provider text goes to terminals and reports: no escape sequences, no line breaks.
@@ -81,11 +82,23 @@ class RpcClient:
 
     def call(self, method: str, params: list[Any] | None = None) -> RpcResult:
         self._id += 1
-        payload = build_payload(method, params, self._id)
+        return self._send(build_payload(method, params, self._id), 1)
+
+    def call_batch(self, methods: list[str]) -> RpcResult:
+        """One HTTP request, several calls. result is a list in the order asked; a call that failed is None."""
+        first = self._id + 1
+        self._id += len(methods)
+        r = self._send([build_payload(m, None, first + n) for n, m in enumerate(methods)], len(methods))
+        if r.ok:
+            by_id = {x["id"]: x.get("result") for x in r.result if isinstance(x, dict) and isinstance(x.get("id"), int)}
+            r.result = [by_id.get(first + n) for n in range(len(methods))]
+        return r
+
+    def _send(self, payload: Any, calls: int) -> RpcResult:
         last = RpcResult(ok=False, error_message="no attempt made")
         for attempt in range(1, self.max_attempts + 1):
             if self.budget:
-                self.budget.count(self.endpoint.name)
+                self.budget.count(self.endpoint.name, calls)  # providers bill a batch per call
             # A load balancer's sticky cookie would pin every sample to one node.
             self.http.cookies.clear()
             t0 = time.perf_counter()
@@ -108,7 +121,7 @@ class RpcClient:
                 continue
             latency = (time.perf_counter() - t0) * 1000
             headers = {k.lower(): self._clean(v) for k, v in resp.headers.items()}
-            last = _parse(resp, latency, headers, attempt, self._clean)
+            last = _parse(resp, latency, headers, attempt, self._clean, batch=isinstance(payload, list))
             if resp.status_code in RETRY_STATUSES and attempt < self.max_attempts:
                 retry_after = _retry_after(resp.headers.get("retry-after"))
                 self.sleep(retry_after if retry_after is not None else self.backoff_base_s * 2 ** (attempt - 1))
@@ -131,7 +144,7 @@ def _retry_after(value: str | None) -> float | None:
 
 
 def _parse(resp: httpx.Response, latency: float, headers: dict[str, str], attempt: int,
-           clean: Callable[[str], str] = lambda s: s) -> RpcResult:
+           clean: Callable[[str], str] = lambda s: s, batch: bool = False) -> RpcResult:
     try:
         body = resp.json()
     except ValueError:
@@ -151,7 +164,9 @@ def _parse(resp: httpx.Response, latency: float, headers: dict[str, str], attemp
             headers=headers,
             attempts=attempt,
         )
-    if resp.status_code != 200 or not isinstance(body, dict) or "result" not in body:
+    if batch and isinstance(body, list) and resp.status_code == 200:
+        return RpcResult(ok=True, result=body, http_status=200, latency_ms=latency, headers=headers, attempts=attempt)
+    if batch or resp.status_code != 200 or not isinstance(body, dict) or "result" not in body:
         return RpcResult(
             ok=False,
             http_status=resp.status_code,
@@ -176,8 +191,8 @@ class RequestBudget:
     def __init__(self) -> None:
         self.by_endpoint: dict[str, int] = {}
 
-    def count(self, name: str) -> None:
-        self.by_endpoint[name] = self.by_endpoint.get(name, 0) + 1
+    def count(self, name: str, calls: int = 1) -> None:
+        self.by_endpoint[name] = self.by_endpoint.get(name, 0) + calls
 
     @property
     def total(self) -> int:

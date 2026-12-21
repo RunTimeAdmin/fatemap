@@ -4,7 +4,7 @@
 
 You pay three RPC vendors and call it redundancy. But which machine actually answers each endpoint, and whose network is it sitting in?
 
-`fatemap` asks every endpoint which node is answering (`getIdentity`), finds that node in Solana's public node list (`getClusterNodes`), and maps the addresses to hosting networks. Then it tells you which of your "independent" providers would fail together.
+`fatemap` asks every endpoint which node is answering (`getIdentity`), finds that node in Solana's public node list (`getClusterNodes`), and maps the addresses to hosting networks. It also asks two other ways, because some providers answer `getIdentity` from one node and everything else from another. Then it tells you which of your "independent" providers would fail together.
 
 On August 12, 2026, a routing failure at one hosting network (TeraSwitch, AS20326) took 28.83% of staked SOL offline for about 33 minutes. If your RPC providers all lean on one network like that, you want to know before the next one.
 
@@ -60,6 +60,22 @@ Redundancy score: 72 / 100  (fatemap v0.1 heuristic; weights not yet validated)
   -10.5  could not see behind 70% of samples
 ```
 
+## The cross-check
+
+In between the `getIdentity` samples, FateMap asks two more questions:
+
+1. A **batch** of `getIdentity` + `minimumLedgerSlot`: which node answers now, and what is the oldest slot it still stores?
+2. A **single** `minimumLedgerSlot`: an ordinary read. The value differs from node to node, so it works as a fingerprint for the node that served it.
+
+| Result | What it means |
+|---|---|
+| `differs` | The batches or the single read came from different nodes than plain `getIdentity` shows, by more than luck explains. You get a STRONG finding that names the nodes and their networks. Don't read that endpoint's `getIdentity` shares as where your calls go. |
+| `no_difference` | No difference seen. Good sign, not proof. |
+| `too_few` | Not enough answers to tell. Raise `--samples`. |
+| `unavailable` | The provider refuses batches (Pocket does). Reported as "couldn't check", never as a pass. |
+
+Nodes found only by the cross-check are located like any other. If two endpoints name the same one, that's a shared node, and it counts toward the score and the exit code. If two endpoints only share a fingerprint, that's an INFERRED hint and doesn't affect the score: two nodes built from one snapshot can match.
+
 ## Labels
 
 | Label | Meaning |
@@ -73,13 +89,13 @@ Redundancy score: 72 / 100  (fatemap v0.1 heuristic; weights not yet validated)
 
 Start at 100 and subtract:
 
-- up to **40** for a shared backend node, scaled by overlap (sum of the smaller share for each shared node);
+- up to **40** for a shared backend node, scaled by overlap (sum of the smaller share for each shared node, using whichever way of asking overlaps most);
 - **25** for a shared network (ASN) through *different* nodes or through front doors (CDN or gateway);
 - **10** for backends in one metro but different networks (approximate; only when a city lookup is on);
 - **10** for depending on a network with a past incident (`src/fatemap/data/incidents.yaml`);
 - up to **15** for what we couldn't see (average hidden share of samples).
 
-Floor at 0. The deductions are printed next to the score. Weights are untested guesses until real teams use it. See [REVIEW.md](REVIEW.md) for why these differ slightly from the original build plan.
+Floor at 0. **There is no score unless at least two endpoints answered**: redundancy needs two of something, and an earlier version gave a lone endpoint 100. The deductions are printed next to the score. Weights are untested guesses until real teams use it. See [REVIEW.md](REVIEW.md) for why these differ slightly from the original build plan.
 
 ## Exit codes (for CI)
 
@@ -90,20 +106,24 @@ Floor at 0. The deductions are printed next to the score. Weights are untested g
 | 2 | Couldn't complete: config error, unreadable snapshot, every endpoint failed, or output refused because a secret would have leaked. |
 | 3 | Partial: nothing shared at that level among what we could see, but some endpoints were UNKNOWN, OPAQUE or only partly visible. |
 
-`fatemap diff` and `fatemap watch` use the same codes differently: `0` no drift, `1` drift, `2` couldn't complete. Drift means a backend node appeared or disappeared, a node's share of an endpoint's samples moved by 10 percentage points or more, a backend or front-door network changed, or a shared-fate finding appeared or cleared.
+`fatemap diff` and `fatemap watch` use the same codes differently: `0` no drift, `1` drift, `2` couldn't complete.
+
+Drift means an endpoint stopped or started answering, its mix of nodes changed, a node moved network, a front door changed, or a shared-fate finding appeared or cleared for a reason other than luck. A node mix counts as changed only if it moved by 10 percentage points or more **and** by more than sampling luck explains (a permutation test, with a 1% false-alarm budget per diff). Differences that could be luck are listed under "Not counted as drift".
+
+That has a cost: small samples can't see small changes. In simulation, 20 samples almost never catch a node going from 20% to 5% of answers, and 100 samples catch it about two times in three. Use `--samples 100` if you care about moves that size.
 
 ## Privacy and safety
 
 - **Self-hosted only.** Your endpoint list never leaves your machine.
-- **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`. No transactions, no wallets, no keys asked for.
+- **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`, `minimumLedgerSlot`. No transactions, no wallets, no keys asked for.
 - **Third parties see IP addresses and hostnames, never URLs or keys.** RIPEstat, Team Cymru (over DNS-over-HTTPS) and Cloudflare/Google DoH receive the IPs and hostnames being looked up. Set `dns: system` to keep hostnames on your own resolver. ip-api is contacted only if you opt in with `--geo ipapi`.
 - **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value of 4 characters or more pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output.
 - Shareable reports show endpoint **names**, not hosts, unless you pass `--show-hosts`. Vendor IP addresses (front-door DNS answers, backend gossip IPs) stay in, because they are the evidence.
-- Polite by default: 20 samples, 600 ms apart, 15 s timeout, backoff on 429, stop after 3 failures. The request count is printed.
+- Polite by default: 20 samples and up to 8 cross-check rounds (3 calls each), 600 ms apart, 15 s timeout, backoff on 429, stop after 3 failures (2 for the cross-check). About 50 calls per endpoint. Set `cross_check: 0` to skip the cross-check. The request count is printed.
 
 ## What it can't see
 
-**`getIdentity` is only one call.** FateMap samples `getIdentity` and nothing else to learn who is answering. A provider can route that call differently from the ones you trade on. On Dec 21, 2026, PublicNode answered every single `getIdentity` from a node hidden from gossip (`2r1F…`), while batched `getIdentity` and single `minimumLedgerSlot` calls came from two other nodes that *are* in gossip. So read a shared-node finding as "these two endpoints returned the same identity", not as "this share of my traffic lands there".
+**Every call you make.** A provider can route `getIdentity` differently from the calls you trade on. On Dec 21, 2026, PublicNode answered every plain `getIdentity` from a node hidden from gossip (`2r1F…`), while batched `getIdentity` and single `minimumLedgerSlot` calls came from two other nodes that *are* in gossip. The cross-check (below) catches that case. It can't tell you where `sendTransaction`, websockets or heavy reads go.
 
 Nodes hidden from gossip, origins behind CDNs, shared carriers/power/buildings across different ASNs, and other regions (one vantage point). Free endpoints often differ from paid ones; run it with your own URLs.
 

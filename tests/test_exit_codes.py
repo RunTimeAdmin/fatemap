@@ -61,8 +61,9 @@ def test_probe_report_diff_roundtrip(tmp_path, fake_probe):
     assert cli.main(["report", "--snapshot", str(s1), "--format", "html", "--out", str(out)]) == 0
     assert "<table>" in out.read_text()
     assert cli.main(["diff", str(s1), str(s1)]) == 0
-    # simulate drift: pocket loses the shared node
-    data["endpoints"][1]["identities"] = [i for i in data["endpoints"][1]["identities"] if not i["identity"].startswith("2r1F")]
+    # simulate drift: pocket now lands on the shared node every time
+    data["endpoints"][1]["identities"] = [{**i, "count": 20, "share": 1.0} for i in data["endpoints"][1]["identities"]
+                                          if i["identity"].startswith("2r1F")]
     data["findings"] = [f for f in data["findings"] if f["type"] != "shared_node"]
     s2 = tmp_path / "b.json"
     s2.write_text(json.dumps(data))

@@ -44,6 +44,17 @@ def pct(x: float) -> str:
 # ---------------------------------------------------------------- per endpoint
 
 
+def cross_nodes(ep: dict) -> list[dict]:
+    """Nodes that answered this endpoint's batched getIdentity calls (see crosscheck.py)."""
+    return (ep.get("cross_check") or {}).get("nodes", [])
+
+
+def _views(ep: dict) -> list[dict[str, float]]:
+    """Who answers, by how we asked: plain getIdentity first, then batched."""
+    return [v for v in ({i["identity"]: i["share"] for i in ep.get("identities", [])},
+                        {i["identity"]: i["share"] for i in cross_nodes(ep)}) if v]
+
+
 def visible_share(ep: dict) -> float:
     if ep.get("status") != "ok":
         return 0.0
@@ -54,9 +65,10 @@ def visibility(ep: dict) -> str:
     if ep.get("status") != "ok":
         return "UNKNOWN"
     v = visible_share(ep)
-    if v <= 0:
+    cross = [bool((i.get("backend") or {}).get("asn")) for i in cross_nodes(ep)]
+    if v <= 0 and not any(cross):
         return "OPAQUE"
-    if v < 0.999:
+    if v < 0.999 or not all(cross):
         return "PARTIAL"
     return "VISIBLE"
 
@@ -70,6 +82,14 @@ def asn_deps(ep: dict, count_front: bool) -> dict[int, list[dict]]:
             if b.get("asn"):
                 deps.setdefault(b["asn"], []).append(
                     {"role": "backend", "identity": ident["identity"], "share": ident["share"],
+                     "label": ident.get("location_label", "STRONG")}
+                )
+        known = {i["identity"] for i in ep.get("identities", [])}
+        for ident in cross_nodes(ep):
+            b = ident.get("backend") or {}
+            if b.get("asn") and ident["identity"] not in known:
+                deps.setdefault(b["asn"], []).append(
+                    {"role": "cross_check", "identity": ident["identity"], "share": ident["share"],
                      "label": ident.get("location_label", "STRONG")}
                 )
     fd = ep.get("front_door") or {}
@@ -89,11 +109,10 @@ def asn_deps(ep: dict, count_front: bool) -> dict[int, list[dict]]:
 # ---------------------------------------------------------------- analysis
 
 
-def node_overlap(a: dict, b: dict) -> tuple[float, list[str]]:
-    sa = {i["identity"]: i["share"] for i in a.get("identities", [])}
-    sb = {i["identity"]: i["share"] for i in b.get("identities", [])}
-    shared = sorted(set(sa) & set(sb))
-    return sum(min(sa[i], sb[i]) for i in shared), shared
+def node_overlap(a: dict, b: dict) -> float:
+    """Largest overlap between any two ways of asking."""
+    return max((sum(min(sa[i], sb[i]) for i in sa.keys() & sb.keys()) for sa in _views(a) for sb in _views(b)),
+               default=0.0)
 
 
 def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
@@ -101,7 +120,7 @@ def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
 
     asn_complete is False when part of either side is hidden, so asn_share is only a lower bound.
     """
-    p_ids = {i["identity"] for i in primary.get("identities", [])}
+    p_ids = {i for view in _views(primary) for i in view}
     p_asns = set(asn_deps(primary, count_front))
     node_share = sum(i["share"] for i in backup.get("identities", []) if i["identity"] in p_ids)
     fd_b = (backup.get("front_door") or {}).get("asns", []) if count_front else []
@@ -113,7 +132,12 @@ def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
             # The same node is on the same network, even when we can't see which one.
             if i["identity"] in p_ids or (i.get("backend") or {}).get("asn") in p_asns
         )
+    cross = cross_nodes(backup)
     return {"node_share": round(node_share, 4), "asn_share": round(asn_share, 4),
+            # Same two questions, asked of the backup's batched answers. None = the cross-check got none.
+            "cross_node_share": round(sum(i["share"] for i in cross if i["identity"] in p_ids), 4) if cross else None,
+            "cross_asn_share": round(sum(i["share"] for i in cross if i["identity"] in p_ids
+                                         or (i.get("backend") or {}).get("asn") in p_asns), 4) if cross else None,
             "checked": primary.get("status") == "ok" and backup.get("status") == "ok",
             "asn_complete": asn_share >= 1.0 or visibility(primary) == visibility(backup) == "VISIBLE"}
 
@@ -131,28 +155,49 @@ def analyze(
 
     # 1. Shared backend node (CONFIRMED).
     ident_eps: dict[str, list[tuple[str, float]]] = {}
+    batched = {e["name"]: {i["identity"]: i["share"] for i in cross_nodes(e)} for e in ok_eps}
     for e in ok_eps:
-        for i in e.get("identities", []):
-            ident_eps.setdefault(i["identity"], []).append((e["name"], i["share"]))
+        plain = {i["identity"]: i["share"] for i in e.get("identities", [])}
+        for ident in [*plain, *(i for i in batched[e["name"]] if i not in plain)]:
+            ident_eps.setdefault(ident, []).append((e["name"], plain.get(ident, 0.0)))
     max_node_overlap = 0.0
     for ident, eps in ident_eps.items():
         if len(eps) < 2:
             continue
         names = [n for n, _ in eps]
-        shares = ", ".join(f"{n} {pct(s)}" for n, s in eps)
+        shares = ", ".join(f"{n} {pct(s)}" if s else f"{n} {pct(batched[n][ident])} of batched calls" for n, s in eps)
+        # The identity is a fact. What it says about other calls depends on the cross-check.
+        elsewhere = [n for n in names if ident not in batched[n]
+                     and (by_name[n].get("cross_check") or {}).get("status") == "differs"]
+        doubt = (f" But the cross-check on {' and '.join(elsewhere)} was answered by other nodes, so this doesn't "
+                 f"show that your other calls share a node.") if elsewhere else ""
         findings.append({
             "level": "CONFIRMED",
             "type": "shared_node",
             "endpoints": names,
             "identity": ident,
             "shares": {n: round(s, 4) for n, s in eps},
+            "batched_shares": {n: round(batched[n][ident], 4) for n in names if ident in batched[n]},
+            "doubted_by_cross_check": elsewhere,
             "detail": f"{', '.join(names)} are answered by the same node identity {short(ident)} "
                       f"(share of getIdentity samples: {shares}). Same identity key means the same node, "
-                      f"or one operator's fleet sharing a key.",
+                      f"or one operator's fleet sharing a key." + doubt,
         })
     for a, b in combinations(ok_eps, 2):
-        ov, _ = node_overlap(a, b)
-        max_node_overlap = max(max_node_overlap, ov)
+        max_node_overlap = max(max_node_overlap, node_overlap(a, b))
+
+    # 1b. Same fingerprint on two endpoints that never named a common node (INFERRED).
+    for a, b in combinations(ok_eps, 2):
+        if any(sa.keys() & sb.keys() for sa in _views(a) for sb in _views(b)):
+            continue
+        fa, fb = (set((e.get("cross_check") or {}).get("fingerprints", [])) for e in (a, b))
+        if fa & fb:
+            findings.append({
+                "level": "INFERRED", "type": "shared_fingerprint", "endpoints": [a["name"], b["name"]],
+                "detail": f"{a['name']} and {b['name']} returned the same minimumLedgerSlot ({min(fa & fb)}), a value "
+                          f"that normally differs from node to node. They may share a serving node. Two nodes built from "
+                          f"one snapshot could also match, so it doesn't affect the score.",
+            })
 
     # 2. Shared network (ASN), through different nodes or through front doors.
     deps = {e["name"]: asn_deps(e, count_front) for e in endpoints}
@@ -163,7 +208,7 @@ def analyze(
             asn_groups.setdefault(asn, {})[name] = roles
     asn_org: dict[int, str | None] = {}
     for e in endpoints:
-        for i in e.get("identities", []):
+        for i in [*e.get("identities", []), *cross_nodes(e)]:
             b = i.get("backend") or {}
             if b.get("asn"):
                 asn_org.setdefault(b["asn"], b.get("org"))
@@ -203,6 +248,9 @@ def analyze(
             back = sum(r["share"] for r in roles if r["role"] == "backend")
             if back:
                 kinds.append(f"backend {pct(back)} of samples")
+            cross = sum(r["share"] for r in roles if r["role"] == "cross_check")
+            if cross:
+                kinds.append(f"backend {pct(cross)} of batched calls")
             parts.append(f"{n}: {' + '.join(kinds)}")
         findings.append({
             "level": level,
@@ -264,6 +312,9 @@ def analyze(
                 via = [f"for {pct(min(share, 1.0))} of samples"] if share else []
                 if any(r["role"] == "front" for r in roles) and share < 1.0:
                     via.append("through its front door")
+                cross = sum(r["share"] for r in roles if r["role"] == "cross_check")
+                if cross:
+                    via.append(f"for {pct(cross)} of batched calls")
                 findings.append({
                     "level": level,
                     "type": "incident_network",
@@ -302,6 +353,7 @@ def analyze(
                              "identity": i["identity"],
                              "detail": f"{short(i['identity'])} ({pct(i['share'])} of {e['name']}) is not in the public node list; "
                                        f"its hosting network is unknown."})
+        findings += _cross_check_findings(e)
         fd = e.get("front_door") or {}
         back_asns = {(i.get("backend") or {}).get("asn") for i in e.get("identities", [])} - {None}
         if fd.get("asns") and back_asns and not set(fd["asns"]) & back_asns:
@@ -340,10 +392,13 @@ def analyze(
             failover_out["backups"].append(ex)
 
     # 7. Largest shared group.
-    largest = None
+    largest, best = None, (0, False)
     for f in findings:
         if f["type"] in ("shared_node", "shared_asn") and f["level"] in STRONG_LEVELS:
-            if largest is None or len(f["endpoints"]) > len(largest["endpoints"]):
+            # On a tie, evidence the cross-check doesn't dispute goes first.
+            rank = (len(f["endpoints"]), not f.get("doubted_by_cross_check"))
+            if rank > best:
+                best = rank
                 largest = {"type": f["type"], "endpoints": f["endpoints"],
                            "key": f.get("identity") or f"AS{f.get('asn')}"}
 
@@ -364,14 +419,54 @@ def analyze(
             deductions.append({"points": round(W_BLIND * blind, 1),
                                "reason": f"could not see behind {pct(blind)} of samples"})
     value = max(0.0, 100.0 - sum(d["points"] for d in deductions))
+    score = {"value": round(value), "max": 100, "heuristic": "fatemap v0.1", "deductions": deductions}
+    if len(ok_eps) < 2:
+        # Redundancy is a property of two or more working endpoints.
+        score |= {"value": None, "deductions": [],
+                  "reason": f"needs at least two endpoints that answer; {len(ok_eps)} of {len(endpoints)} did"}
 
     return {
         "findings": findings,
-        "score": {"value": round(value), "max": 100, "heuristic": "fatemap v0.1", "deductions": deductions},
+        "score": score,
         "failover": failover_out,
         "largest_shared_group": largest,
         "summary": summary_lines(endpoints, findings, failover_out, largest),
     }
+
+
+def _node_list(nodes: list[dict]) -> str:
+    out = []
+    for i in nodes:
+        b = i.get("backend") or {}
+        where = f"AS{b['asn']} {b.get('org') or ''}".strip() if b.get("asn") else \
+            "not in the public node list" if i.get("in_cluster", False) is False else "network unknown"
+        out.append(f"{short(i['identity'])} {pct(i['share'])} ({where})")
+    return ", ".join(out)
+
+
+def _cross_check_findings(e: dict) -> list[dict]:
+    cc = e.get("cross_check") or {}
+    name, status = e["name"], cc.get("status")
+    if status == "differs":
+        if "identity" in cc.get("differs_by", []):
+            detail = (f"{name} names different nodes depending on how you ask. Plain getIdentity: "
+                      f"{_node_list(e.get('identities', []))}. Batched getIdentity: {_node_list(cc['nodes'])}.")
+            by_node = cc.get("single_reads_by_node") or {}
+            if by_node:
+                who = ", ".join(f"{short(k)} {n}" for k, n in by_node.items())
+                detail += f" Single minimumLedgerSlot reads matched these nodes: {who} (of {cc['single_reads']})."
+        else:
+            detail = (f"{name} names the same nodes both ways, but its single minimumLedgerSlot reads don't match the "
+                      f"values its batches return, so other nodes appear to serve them.")
+        return [{"level": "STRONG", "type": "serving_node_differs", "endpoints": [name],
+                 "detail": detail + " Don't read its getIdentity shares as where your calls go."}]
+    if status in ("unavailable", "too_few"):
+        err = next((x for x in cc.get("errors", []) if x.get("call") == "batch"), None) or {}
+        why = err.get("message") or (f"HTTP {err['http_status']}" if err.get("http_status") else "no answer")
+        why = f"batched calls failed: {why}" if status == "unavailable" else "too few answers to tell; raise --samples"
+        return [{"level": "UNKNOWN", "type": "cross_check_incomplete", "endpoints": [name],
+                 "detail": f"Couldn't check whether {name}'s other calls reach the nodes that answer getIdentity ({why})."}]
+    return []
 
 
 def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | None, largest: dict | None) -> list[str]:
@@ -384,7 +479,15 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
             elif b["asn_share"] > 0:
                 lines.append(f"{pct(b['asn_share'])} of {b['name']}'s samples depend on a network your primary "
                              f"({failover['primary']}) also depends on.")
+            if b.get("cross_node_share"):
+                lines.append(f"{pct(b['cross_node_share'])} of {b['name']}'s batched answers came from a node your primary "
+                             f"({failover['primary']}) also uses.")
     for f in findings:
+        if f["type"] == "serving_node_differs":
+            lines.append(f"{f['endpoints'][0]} served the other calls we checked from different nodes than the ones getIdentity shows.")
+        if f["type"] == "shared_node" and f.get("doubted_by_cross_check"):
+            lines.append(f"The node shared by {' and '.join(f['endpoints'])} did not turn up in "
+                         f"{' or '.join(f['doubted_by_cross_check'])}'s cross-check.")
         if f["type"] == "shared_node" and not failover:
             lines.append(f"{' and '.join(f['endpoints'])} share backend node {short(f['identity'])}.")
         if f["type"] == "shared_asn" and f["level"] in STRONG_LEVELS:
@@ -419,7 +522,7 @@ def exit_code(endpoints: list[dict], findings: list[dict], fail_on: str) -> Exit
         "confirmed_shared_node": lambda f: f["type"] == "shared_node",
         "shared_asn": lambda f: f["type"] == "shared_node"
         or (f["type"] == "shared_asn" and f["level"] in STRONG_LEVELS),
-        "any_inferred": lambda f: f["type"] in ("shared_node", "shared_asn", "shared_metro"),
+        "any_inferred": lambda f: f["type"] in ("shared_node", "shared_asn", "shared_metro", "shared_fingerprint"),
     }
     if any(types[fail_on](f) for f in findings):
         return ExitCode.SHARED

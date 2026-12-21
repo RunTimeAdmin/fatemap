@@ -71,17 +71,18 @@ def test_metro_only_when_no_shared_asn():
 
 
 def test_incident_network():
-    eps = [ep("official", [("O", 1.0, 20326, "Pittsburgh", True)], [20326])]
+    eps = [ep("official", [("O", 1.0, 20326, "Pittsburgh", True)], [20326]),
+           ep("other", [("B", 1.0, 2, "Y", True)], [2])]
     res = analyze(eps, INC)
     assert deductions(res)["dependency on a network with a known past incident"] == 10
     assert any(f["type"] == "incident_network" for f in res["findings"])
 
 
 def test_unknown_coverage_and_floor():
+    eps = [ep("a", [("H", 1.0, None, None, False)]), ep("b", [("I", 1.0, None, None, False)])]
+    assert deductions(analyze(eps, {}))["could not see behind 100% of samples"] == 15
     eps = [ep("x", [], status="unknown"), ep("y", [], status="unknown")]
-    res = analyze(eps, {})
-    assert deductions(res)["could not see behind 100% of samples"] == 15
-    assert exit_code(eps, res["findings"], "shared_asn") == 2
+    assert exit_code(eps, analyze(eps, {})["findings"], "shared_asn") == 2
     # floor at 0
     many = [ep(f"e{i}", [("S", 1.0, 20326, "P", True)], [20326]) for i in range(3)]
     many[1]["identities"][0]["identity"] = "T"

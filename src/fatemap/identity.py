@@ -41,6 +41,7 @@ def sample_identity(
     samples: int,
     interval_ms: int,
     sleep: Callable[[float], None] = time.sleep,
+    after_sample: Callable[[int], None] = lambda i: None,
 ) -> IdentityResult:
     taken: list[IdentitySample] = []
     errors: list[dict] = []
@@ -58,6 +59,7 @@ def sample_identity(
             taken.append(IdentitySample(identity, r.latency_ms, r.http_status))
             if not headers:
                 headers = dict(r.headers)
+            after_sample(i)
             continue
         consecutive_fail += 1
         if not headers and r.headers:

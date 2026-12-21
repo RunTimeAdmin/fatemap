@@ -5,6 +5,8 @@ defaults:
   interval_ms: 600          # gap between calls; stay under free-tier limits
   timeout_s: 15
   version_samples: 6        # getVersion calls per endpoint (pool detection)
+  cross_check: 8            # rounds of 1 batch + 1 single read, to check getIdentity names the node that
+                            # serves other calls (3 calls a round; stops if batches are refused; 0 = off)
   cluster_source: null      # endpoint name; null = first that answers getClusterNodes
   dns: doh                  # doh | system | both (both flags mismatches)
   asn_sources: [ripestat, cymru_doh]

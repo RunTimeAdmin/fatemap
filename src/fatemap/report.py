@@ -92,6 +92,16 @@ def _latency_cell(i: dict) -> str:
     return f"{ms:.0f} ms" if isinstance(ms, (int, float)) else "-"
 
 
+def score_value(value: float | None) -> str:
+    return "none" if value is None else f"{value} / 100"
+
+
+def _score_line(sc: dict) -> tuple[str, str]:
+    if sc["value"] is None:
+        return "No redundancy score", sc.get("reason") or "not enough endpoints answered"
+    return f"Redundancy score: {score_value(sc['value'])}", f"{sc['heuristic']} heuristic; weights not yet validated"
+
+
 def iter_endpoint_rows(ep: dict, show_hosts: bool, repeat_labels: bool, code: bool = False):
     """Yield one list of cells per table row, for both the terminal and the Markdown table.
 
@@ -143,7 +153,8 @@ def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None 
         console.print(f"  - {line}", highlight=False, markup=False)
     console.print()
     sc = s["score"]
-    console.print(f"[bold]Redundancy score: {sc['value']} / 100[/bold]  ({sc['heuristic']} heuristic; weights not yet validated)")
+    head, why = _score_line(sc)
+    console.print(f"[bold]{head}[/bold]  ({why})", highlight=False)
     for dd in sc["deductions"]:
         console.print(f"  -{dd['points']:g}  {dd['reason']}", highlight=False, markup=False)
     if (s.get("settings") or {}).get("geo", "off") == "off":
@@ -157,10 +168,12 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
     s = redactor.deep(shareable(snapshot, show_hosts))
     out = ["# FateMap report", ""]
     out.append(f"Probed {s.get('started_at')} from {s.get('probe_location') or 'one location (unlabelled)'}. "
-               f"{s['settings']['samples']} identity samples per endpoint.")
+               f"{s['settings']['samples']} identity samples per endpoint"
+               + (f", up to {s['settings']['cross_check']} cross-check rounds." if s["settings"].get("cross_check") else "."))
     out.append("")
     sc = s["score"]
-    out += [f"**Redundancy score: {sc['value']} / 100** ({sc['heuristic']} heuristic, weights not yet validated)", ""]
+    title, why = _score_line(sc)
+    out += [f"**{title}** ({why})", ""]
     for dd in sc["deductions"]:
         out.append(f"- −{dd['points']:g}: {dd['reason']}")
     out += ["", "## In plain English", ""]
@@ -185,13 +198,16 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
             hidden = "" if b.get("asn_complete", True) else "; part of the path is hidden"
             out.append(f"- {b['name']}: {pct(b['node_share'])} of getIdentity samples on a node the primary uses; "
                        f"{floor}{pct(b['asn_share'])} on a network the primary depends on ({b['status']}{hidden}).")
+            if b.get("cross_node_share") is not None:
+                out.append(f"- {b['name']}, asked in batches: {pct(b['cross_node_share'])} on a node the primary uses, "
+                           f"at least {pct(b['cross_asn_share'])} on a network it depends on.")
     geo_off = (s.get("settings") or {}).get("geo", "off") == "off"
     out += ["", "## What this can't see", ""]
     if geo_off:
         out.append("- City-level overlap: geolocation was off for this run, so shared-metro checks were skipped.")
     out += [
-            "- Which node serves your other calls. Only getIdentity was sampled, and some providers answer it "
-            "from a different node than the one that serves data.",
+            "- Which node serves every call you make. The cross-check tests batched getIdentity and minimumLedgerSlot; "
+            "a provider can route sendTransaction, websockets or heavy reads somewhere else again.",
             "- Nodes hidden from gossip, and origins behind CDNs.",
             "- Upstream carriers, power and buildings shared across different networks.",
             "- Other regions: results are from one vantage point.",

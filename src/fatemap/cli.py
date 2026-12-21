@@ -20,7 +20,7 @@ from .exitcodes import ExitCode
 from .graph import exit_code
 from .probe import run_probe
 from .redact import Redactor
-from .report import render_html, render_json, render_markdown, render_terminal
+from .report import render_html, render_json, render_markdown, render_terminal, score_value
 from .snapshot import diff as snap_diff
 from .snapshot import load as snap_load
 from .snapshot import save as snap_save
@@ -131,11 +131,16 @@ def cmd_report(args: argparse.Namespace, console: Console) -> int:
 
 
 def _print_drift(d: dict, console: Console) -> None:
+    """Changes first, then what was different but could be plain sampling luck."""
     for c in d["changes"]:
         console.print(f"  ~ {c}", highlight=False, markup=False)
     for sign, key in (("+", "new_findings"), ("-", "resolved_findings")):
         for f in d[key]:
             console.print(f"  {sign} [{f['level']}] {f['detail']}", highlight=False, markup=False)
+    if d["notes"]:
+        console.print("Not counted as drift (sampling luck could explain it):")
+    for note in d["notes"]:
+        console.print(f"  ? {note}", highlight=False, markup=False)
 
 
 def cmd_diff(args: argparse.Namespace, console: Console) -> int:
@@ -147,7 +152,7 @@ def cmd_diff(args: argparse.Namespace, console: Console) -> int:
         if not d["drift"]:
             console.print("No drift.")
         _print_drift(d, console)
-        console.print(f"Score: {d['score']['old']} -> {d['score']['new']}")
+        console.print(f"Score: {score_value(d['score']['old'])} -> {score_value(d['score']['new'])}")
     return ExitCode.SHARED if d["drift"] else ExitCode.CLEAN
 
 
@@ -171,7 +176,8 @@ def cmd_watch(args: argparse.Namespace, console: Console) -> int:
                 _print_drift(d, console)
                 drifted = True
             else:
-                console.print(f"{stamp} no drift (score {snap['score']['value']})")
+                console.print(f"{stamp} no drift (score {score_value(snap['score']['value'])})")
+                _print_drift(d, console)
         snap_save(snap, last, red)
         runs += 1
         if args.iterations and runs >= args.iterations:
