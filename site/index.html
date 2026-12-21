@@ -88,11 +88,57 @@
   .term .warn { color: var(--amber); }
   .term .info { color: var(--blue); }
 
-  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 8px; }
-  .step { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
-  .step .n { font: 600 13px var(--mono); color: var(--amber); }
-  .step p { font-size: 15px; color: #b9c2d0; margin: 0; }
-  .step code { font-size: 13px; }
+  .how { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #07090d; margin: 24px 0 14px; }
+  .stage { position: relative; }
+  .stage img { display: block; width: 100%; height: auto; }
+  .stage canvas { display: block; width: 100%; height: 560px; touch-action: pan-y; cursor: grab; }
+  .stage canvas:active { cursor: grabbing; }
+  .stage canvas[hidden] { display: none; }
+  .tags { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  .tags span {
+    position: absolute; left: 0; top: 0; white-space: nowrap; padding: 2px 8px; border-radius: 5px;
+    font-size: 14px; line-height: 1.4; color: var(--text); background: rgba(7, 9, 13, 0.82); visibility: hidden;
+  }
+  .tags span.on { visibility: visible; }
+  .tags [data-tone="red"], .tags [data-status="down"] { color: var(--red); }
+  .tags [data-status="up"] { color: var(--green); }
+  .tags [data-tone="muted"] { color: var(--muted); }
+  .story { background: var(--panel); border-top: 1px solid var(--line); padding: 22px 24px; }
+  .story ol { margin: 0; padding-left: 22px; }
+  .story li + li { margin-top: 24px; }
+  .story p { font-size: 16px; color: #b9c2d0; margin: 0 0 10px; }
+  .story .says { font-size: 14px; }
+  .story .says b { font: 600 13px var(--mono); margin-right: 6px; }
+  .story .verdict { color: var(--text); }
+  .how button {
+    font: 600 15px var(--sans); color: var(--text); background: var(--bg); min-height: 44px; padding: 0 18px;
+    border: 1px solid #3a4557; border-radius: 8px; cursor: pointer;
+  }
+  .how button:hover:not(:disabled) { border-color: var(--muted); }
+  .how button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  .how button:disabled { opacity: 0.4; cursor: default; }
+  .how button[data-go="1"] { background: var(--amber); border-color: var(--amber); color: #15110a; }
+  .how button[aria-pressed="true"] { background: var(--red); border-color: var(--red); color: #1a0606; }
+  .cut span { flex-basis: 100%; font-size: 16px; color: #b9c2d0; }
+  .cut { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+  .loses { margin: 0; font-size: 14px; }
+  .loses div { display: grid; grid-template-columns: 200px 1fr; gap: 12px; align-items: center; padding: 3px 0; }
+  .loses dt { color: var(--muted); }
+  .loses dd { margin: 0; background: linear-gradient(#3a4557, #3a4557) 0 50% / calc(var(--w) * 0.55) 8px no-repeat; }
+  .loses dd { padding-left: calc(var(--w) * 0.55 + 10px); white-space: nowrap; }
+  .walk { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; color: var(--muted); font-size: 14px; }
+  .cut[hidden], .walk[hidden] { display: none; }
+
+  /* Once the 3D view is running: one step at a time, beside the picture. */
+  .how.live .stage img { display: none; }
+  .how.live ol { list-style: none; padding: 0; }
+  .how.live li { display: none; margin: 0; }
+  .how.live li.now { display: block; }
+  @media (min-width: 900px) {
+    .how.live { display: grid; grid-template-columns: minmax(0, 1fr) 350px; width: min(1180px, 100vw - 48px); margin-left: 50%; transform: translateX(-50%); }
+    .how.live .story { border-top: 0; border-left: 1px solid var(--line); display: flex; flex-direction: column; justify-content: space-between; }
+    .how.live .loses div { grid-template-columns: 140px 1fr; }
+  }
 
   code { font-family: var(--mono); font-size: 0.92em; background: #161c26; padding: 1px 5px; border-radius: 4px; }
   pre code { background: none; padding: 0; }
@@ -112,9 +158,13 @@
   footer p { max-width: none; margin: 0 0 6px; }
 
   @media (max-width: 720px) {
-    .incident, .steps, .two { grid-template-columns: 1fr; }
+    .incident, .two { grid-template-columns: 1fr; }
     nav { display: none; }
     .hero { padding-top: 48px; }
+    .stage canvas { height: 400px; }
+    .tags span { font-size: 12px; padding: 1px 6px; }
+    .how.live .story { min-height: 390px; display: flex; flex-direction: column; justify-content: space-between; }
+    .loses div { grid-template-columns: 130px 1fr; }
   }
 </style>
 </head>
@@ -175,11 +225,42 @@ Redundancy score: <span class="warn">76 / 100</span>  <span class="c">(v0.1 heur
 
     <section id="how">
       <h2>How it works</h2>
-      <div class="steps">
-        <div class="step"><div class="n">01 · identity</div><h3>Who's answering?</h3><p>Calls <code>getIdentity</code> on each endpoint, repeatedly, to see which node keys sit behind it.</p></div>
-        <div class="step"><div class="n">02 · gossip</div><h3>Where is it?</h3><p>Finds each node in Solana's public node list (<code>getClusterNodes</code>) to get its advertised IP.</p></div>
-        <div class="step"><div class="n">03 · network</div><h3>Whose network?</h3><p>Maps IPs to hosting networks (ASNs), flags shared nodes, shared networks and known past incidents.</p></div>
+      <p>Here's a made-up desk with one primary and two backups. Walk down the stack, then take a network offline and see who's left.</p>
+      <div class="how" id="how-demo">
+        <div class="stage">
+          <img src="how-it-works.svg" width="1200" height="860" loading="lazy" alt="Three vendors traced down through front doors, nodes and gossip addresses to two hosting networks. The primary and Backup 1 share node B and network AS64500. Backup 2 is alone on AS64501.">
+          <canvas role="img" aria-label="3D view of the same example. The written steps describe what it shows." hidden></canvas>
+          <div class="tags" aria-hidden="true"></div>
+        </div>
+        <div class="story">
+          <ol aria-live="polite">
+            <li><h3>Three vendors, three front doors</h3><p>Your config lists three URLs. DNS only tells you about the front door: a CDN or a gateway. The machine that does the work is somewhere behind it.</p><p class="says"><b class="lab-o">OPAQUE</b> A CDN front hides its origin.</p></li>
+            <li><h3>Ask who's answering</h3><p>FateMap calls <code>getIdentity</code> on each endpoint, over and over, because a pool can answer from a different node each time. Here the primary names node A. No overlap with the backups yet.</p></li>
+            <li><h3>Don't take that answer on trust</h3><p>A provider can route <code>getIdentity</code> differently from your other calls. So FateMap checks again with batched <code>getIdentity</code> and <code>minimumLedgerSlot</code>. In this example the batch names node B, which also serves Backup 1.</p><p class="says"><b class="lab-s">STRONG</b> The primary names different nodes depending on how you ask.<br><b class="lab-c">CONFIRMED</b> Two vendors, same node identity.</p><p class="says">Some providers refuse batches. Then the report says it couldn't check.</p></li>
+            <li><h3>Find each node's address</h3><p>Solana nodes advertise an IP over gossip. <code>getClusterNodes</code> returns that public list, and FateMap looks up each identity in it. Node A isn't there, so the report says so instead of guessing.</p><p class="says"><b class="lab-o">OPAQUE</b> Node A is hidden from gossip.</p></li>
+            <li><h3>Name the network it sits in</h3><p>Each IP maps to a hosting network (ASN). Nodes B and C are different machines on the same one. City lookup is optional and off by default.</p><p class="says"><b class="lab-s">STRONG</b> Advertised IP maps to AS64500.<br><b class="lab-i">INFERRED</b> The city is Dallas.</p></li>
+            <li><h3>See what fails together</h3><p>Three vendors, but only two networks.</p>
+              <div class="cut" hidden><span>Take one offline:</span><button type="button" data-net="west" aria-pressed="false">AS64500</button><button type="button" data-net="east" aria-pressed="false">AS64501</button></div>
+              <p class="verdict">If AS64500 fails, the primary and Backup 1 go down together. Only Backup 2 still answers.</p>
+              <p>With two or more endpoints answering, the score starts at 100 and loses points for:</p>
+              <dl class="loses">
+                <div><dt>A shared node</dt><dd style="--w:100%">up to 40</dd></div>
+                <div><dt>A shared network</dt><dd style="--w:62.5%">25</dd></div>
+                <div><dt>What it couldn't see</dt><dd style="--w:37.5%">up to 15</dd></div>
+                <div><dt>A shared metro</dt><dd style="--w:25%">10</dd></div>
+                <div><dt>A network with a past incident</dt><dd style="--w:25%">10</dd></div>
+              </dl>
+            </li>
+          </ol>
+          <div class="walk" hidden>
+            <button type="button" data-go="-1">Back</button>
+            <span></span>
+            <button type="button" data-go="1">Next</button>
+          </div>
+        </div>
       </div>
+      <p class="muted" style="font-size:15px">The vendors, nodes, addresses and AS numbers in this example are invented. The failure isn't: on August 12, 2026 the network that went down was TeraSwitch, AS20326. The cross-check covers those two calls, not every call you make.</p>
+      <noscript><p class="muted" style="font-size:15px">With JavaScript on, this picture is a 3D model you can turn and break.</p></noscript>
       <p style="margin-top:22px">Every finding carries a label, so you know how hard the evidence is:</p>
       <table>
         <tr><th>Label</th><th>Meaning</th></tr>
@@ -214,7 +295,7 @@ fatemap report --snapshot &lt;snapshot&gt;.json --format md --out report.md</pre
           <li><b>Shareable reports</b> show endpoint names, not hosts.</li>
         </ul>
       </div>
-      <p class="muted" style="font-size:15px">This page loads no scripts, fonts or trackers either.</p>
+      <p class="muted" style="font-size:15px">This page has no trackers and loads nothing from other sites. The 3D diagram runs on one small script and a copy of three.js, both served from fatemap.dev.</p>
     </section>
 
     <section id="limits">
@@ -245,5 +326,67 @@ fatemap report --snapshot &lt;snapshot&gt;.json --format md --out report.md</pre
     <p>Built by David Cooper, CCIE #14019 · <a href="https://protocol14019.com">protocol14019.com</a> · <a href="https://x.com/defiauditccie">@defiauditccie</a> · Apache-2.0</p>
   </footer>
 </div>
+<script type="module">
+  // Swap the still picture for the 3D view, but only when it will work and is welcome.
+  const demo = document.getElementById("how-demo");
+  const canvas = demo.querySelector("canvas");
+  const steps = [...demo.querySelectorAll("li")];
+  const walk = demo.querySelector(".walk");
+  const [back, next] = walk.querySelectorAll("button");
+  const cuts = [...demo.querySelectorAll("[data-net]")];
+  const verdict = demo.querySelector(".verdict");
+  const calmed = matchMedia("(prefers-reduced-motion: reduce)");
+  const VERDICTS = {
+    none: "Nothing is down yet.",
+    west: "The primary and Backup 1 went down together. Only Backup 2 still answers.",
+    east: "Backup 2 is down. The primary and Backup 1 still answer, both from AS64500.",
+  };
+  let scene, step = 0, down = null;
+
+  function show() {
+    steps.forEach((li, i) => li.classList.toggle("now", i === step));
+    cuts.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.net === down)));
+    verdict.textContent = VERDICTS[down ?? "none"];
+    walk.querySelector("span").textContent = `${step + 1} of ${steps.length}`;
+    back.disabled = step === 0;
+    next.textContent = step === steps.length - 1 ? "Start over" : "Next";
+    scene.show(step, down);
+  }
+  function cut(net) { down = down === net ? null : net; show(); }
+
+  async function load() {
+    try {
+      const { start } = await import("./how.js");
+      canvas.hidden = false;
+      demo.classList.add("live");
+      scene = start({ canvas, labelBox: demo.querySelector(".tags"), onPick: cut });
+      walk.hidden = false;
+      demo.querySelector(".cut").hidden = false;
+      show();
+    } catch (error) {
+      // No WebGL, or a file didn't load: keep the picture and the written steps.
+      canvas.hidden = true;
+      demo.classList.remove("live");
+      console.info("3D view unavailable, showing the picture instead.", error);
+    }
+  }
+  walk.addEventListener("click", (e) => {
+    const go = Number(e.target.dataset?.go);
+    if (!go) return;
+    step = (step + go + steps.length) % steps.length;
+    down = null;
+    show();
+  });
+  cuts.forEach((b) => b.addEventListener("click", () => cut(b.dataset.net)));
+
+  if (!calmed.matches) {
+    const near = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      near.disconnect();
+      load();
+    }, { rootMargin: "600px" });
+    near.observe(demo);
+  }
+</script>
 </body>
 </html>
