@@ -20,7 +20,7 @@ ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 FAIL_ON_LEVELS = ("confirmed_shared_node", "shared_asn", "any_inferred")
 DNS_MODES = ("doh", "system", "both")
-KNOWN_ASN_SOURCES = ("ripestat", "cymru_doh", "ipapi")
+KNOWN_ASN_SOURCES = ("ripestat", "cymru_doh")
 
 
 class ConfigError(Exception):
@@ -47,6 +47,7 @@ class Defaults:
     cluster_source: str | None = None
     dns: str = "doh"
     asn_sources: list[str] = field(default_factory=lambda: list(KNOWN_ASN_SOURCES))
+    geo: str = "off"  # off | ipapi | path to a local CSV (network,city,country)
     redact: bool = True
     redact_headers: list[str] = field(default_factory=list)
     probe_location: str | None = None
@@ -121,6 +122,18 @@ def _url_secrets(url: str) -> list[str]:
     return out
 
 
+def resolve_geo(value: str, base_dir: Path) -> str:
+    """'off' and 'ipapi' pass through; anything else must be an existing local geo file."""
+    if value in ("off", "ipapi"):
+        return value
+    p = Path(value).expanduser()
+    if not p.is_absolute():
+        p = base_dir / p
+    if not p.is_file():
+        raise ConfigError(f"defaults.geo: {value!r} is not 'off', 'ipapi', or an existing geo CSV file")
+    return str(p)
+
+
 def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("config must be a YAML mapping")
@@ -143,6 +156,11 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
         raise ConfigError("defaults.interval_ms must be a non-negative integer")
     if defaults.dns not in DNS_MODES:
         raise ConfigError(f"defaults.dns must be one of {DNS_MODES}")
+    if "ipapi" in defaults.asn_sources:
+        raise ConfigError(
+            "defaults.asn_sources: 'ipapi' moved to 'defaults.geo: ipapi' (off by default; "
+            "ip-api's free tier is non-commercial and plain HTTP)"
+        )
     bad = [s for s in defaults.asn_sources if s not in KNOWN_ASN_SOURCES]
     if bad:
         raise ConfigError(f"defaults.asn_sources: unknown source(s) {bad}")
@@ -171,6 +189,10 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
             if val:
                 secrets.append(val)
         endpoints.append(Endpoint(name=name, url=url, headers=headers))
+
+    if defaults.geo in (False, None):  # YAML reads a bare `off` as false
+        defaults.geo = "off"
+    defaults.geo = resolve_geo(str(defaults.geo), base_dir or Path.cwd())
 
     if defaults.cluster_source is not None and defaults.cluster_source not in seen:
         raise ConfigError(f"defaults.cluster_source {defaults.cluster_source!r} is not an endpoint name")

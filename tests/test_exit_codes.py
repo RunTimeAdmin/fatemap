@@ -68,3 +68,26 @@ def test_probe_report_diff_roundtrip(tmp_path, fake_probe):
     s2 = tmp_path / "b.json"
     s2.write_text(json.dumps(data))
     assert cli.main(["diff", str(s1), str(s2)]) == 1
+
+
+def test_ipapi_in_asn_sources_is_config_error(tmp_path):
+    cfg = {"version": 1, "defaults": {"asn_sources": ["ripestat", "ipapi"]},
+           "endpoints": [{"name": "a", "url": "https://a.test"}]}
+    assert cli.main(["probe", "--config", write_cfg(tmp_path, cfg)]) == 2
+
+
+def test_yaml_bare_off_means_geo_off(tmp_path):
+    from sfm.config import load_config
+    p = tmp_path / "e.yaml"
+    p.write_text("version: 1\ndefaults:\n  geo: off\nendpoints:\n  - {name: a, url: https://a.test}\n")
+    assert load_config(p).defaults.geo == "off"
+
+
+def test_missing_geo_file_is_config_error(tmp_path):
+    cfg = {"version": 1, "defaults": {"geo": "nope.csv"}, "endpoints": [{"name": "a", "url": "https://a.test"}]}
+    assert cli.main(["probe", "--config", write_cfg(tmp_path, cfg)]) == 2
+
+
+def test_watch_has_no_webhook_option():
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["watch", "--config", "x.yaml", "--webhook", "https://hooks.test"])

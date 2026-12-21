@@ -13,7 +13,7 @@ from pathlib import Path
 from rich.console import Console
 
 from . import __version__
-from .config import ConfigError, load_config
+from .config import ConfigError, load_config, resolve_geo
 from .graph import exit_code
 from .probe import run_probe
 from .redact import Redactor
@@ -44,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--json", dest="json_out", help="write the snapshot here (default: sfm-snapshot-<time>.json)")
     pr.add_argument("--no-save", action="store_true", help="don't write a snapshot file")
     pr.add_argument("--show-hosts", action="store_true", help="show hostnames (private use only)")
+    pr.add_argument("--geo", help="city lookup: off (default), ipapi (non-commercial, plain HTTP), or a local CSV path")
     pr.add_argument("--fail-on", choices=["confirmed_shared_node", "shared_asn", "any_inferred"])
     pr.add_argument("--quiet", action="store_true")
 
@@ -59,12 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
     df.add_argument("new")
     df.add_argument("--json", action="store_true")
 
-    wt = sub.add_parser("watch", help="repeat probes and report drift (basic; alerts are a paid-tier feature)")
+    wt = sub.add_parser("watch", help="repeat probes and print drift to the terminal (alerts are not part of the free CLI)")
     wt.add_argument("--config", required=True)
     wt.add_argument("--every", type=_parse_every, default=_parse_every("6h"))
     wt.add_argument("--state-dir", default=".sfm")
     wt.add_argument("--iterations", type=int, default=0, help="stop after N runs (0 = forever)")
-    wt.add_argument("--webhook", help="not available in v0.1 (license feature)")
     return p
 
 
@@ -76,6 +76,8 @@ def cmd_probe(args: argparse.Namespace, console: Console) -> int:
         cfg.defaults.interval_ms = args.interval_ms
     if args.fail_on:
         cfg.policy.fail_on = args.fail_on
+    if args.geo:
+        cfg.defaults.geo = resolve_geo(args.geo, Path.cwd())
     red = Redactor(cfg.secrets, cfg.defaults.redact_headers, enabled=cfg.defaults.redact)
     progress = (lambda m: None) if args.quiet else (lambda m: console.print(f"[dim]… {red.text(m)}[/dim]"))
     snap = run_probe(cfg, progress=progress)
@@ -120,8 +122,6 @@ def cmd_diff(args: argparse.Namespace, console: Console) -> int:
 
 
 def cmd_watch(args: argparse.Namespace, console: Console) -> int:
-    if args.webhook:
-        console.print("Webhook alerts are not in v0.1. Drift is printed and saved instead.", style="yellow")
     state = Path(args.state_dir)
     state.mkdir(parents=True, exist_ok=True)
     last = state / "last.json"

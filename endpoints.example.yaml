@@ -7,7 +7,9 @@ defaults:
   version_samples: 6        # getVersion calls per endpoint (pool detection)
   cluster_source: null      # endpoint name; null = first that answers getClusterNodes
   dns: doh                  # doh | system | both (both flags mismatches)
-  asn_sources: [ripestat, cymru_doh, ipapi]
+  asn_sources: [ripestat, cymru_doh]
+  geo: "off"                # off | ipapi | path to a local CSV (network,city,country)
+                            # ip-api's free tier is non-commercial and plain HTTP; prefer a local file
   redact: true
   redact_headers: []        # extra header names to mask
   probe_location: null      # free-text label, e.g. "austin-office"

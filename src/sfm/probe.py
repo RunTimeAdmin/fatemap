@@ -49,7 +49,7 @@ def run_probe(
     }
     cdn_data = load_cdn_data()
     incidents = load_incidents(cfg.policy.known_incident_asns, cfg.base_dir)
-    asn = AsnResolver(lookup_http, d.asn_sources, timeout_s=min(d.timeout_s, 10))
+    asn = AsnResolver(lookup_http, d.asn_sources, timeout_s=min(d.timeout_s, 10), geo=d.geo)
 
     try:
         # Layer 1 (+ Layer 4 version sampling and header clues)
@@ -145,7 +145,8 @@ def run_probe(
             "finished_at": now().isoformat().replace("+00:00", "Z"),
             "probe_location": d.probe_location,
             "settings": {"samples": d.samples, "interval_ms": d.interval_ms, "dns": d.dns,
-                         "asn_sources": d.asn_sources, "fail_on": cfg.policy.fail_on,
+                         "asn_sources": d.asn_sources,
+                         "geo": d.geo if d.geo in ("off", "ipapi") else "file", "fail_on": cfg.policy.fail_on,
                          "count_front_door": cfg.policy.count_front_door},
             "cluster": {"source": cluster.source, "node_count": cluster.node_count,
                         "rpc_advertised": cluster.rpc_advertised, "error": cluster.error},

@@ -21,8 +21,15 @@ cp endpoints.example.yaml endpoints.yaml     # put keys in env vars, not in the 
 sfm probe --config endpoints.yaml --samples 20
 sfm report --snapshot sfm-snapshot-*.json --format md --out report.md
 sfm diff old.json new.json
-sfm watch --config endpoints.yaml --every 6h
+sfm watch --config endpoints.yaml --every 6h   # prints drift to the terminal
 ```
+
+### City lookups (off by default)
+
+`sfm` finds networks (ASNs) with RIPEstat and Team Cymru. City-level geolocation is **off** unless you turn it on, so the shared-metro check is skipped by default:
+
+- `--geo path/to/geo.csv` (or `defaults.geo: path`): a local file, rows of `network,city,country`, e.g. `208.91.111.0/24,Pittsburgh,US`. Nothing leaves your machine. Longest prefix wins.
+- `--geo ipapi`: uses ip-api.com. Its free tier is **non-commercial only**, plain HTTP (the IPs go out unencrypted) and limited to 45 requests a minute. Fine for a personal check; don't use it for commercial work without a paid ip-api plan.
 
 Example output (offline fixtures modelled on the Dec 21, 2026 probe of public endpoints):
 
@@ -62,7 +69,7 @@ Start at 100 and subtract:
 
 - up to **40** for a shared backend node, scaled by overlap (sum of the smaller share for each shared node);
 - **25** for a shared network (ASN) through *different* nodes or through front doors (CDN or gateway);
-- **10** for backends in one metro but different networks (approximate);
+- **10** for backends in one metro but different networks (approximate; only when a city lookup is on);
 - **10** for depending on a network with a past incident (`src/sfm/data/incidents.yaml`);
 - up to **15** for what we couldn't see (average hidden share of traffic).
 
@@ -81,7 +88,7 @@ Floor at 0. The deductions are printed next to the score. Weights are untested g
 
 - **Self-hosted only.** Your endpoint list never leaves your machine.
 - **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`. No transactions, no wallets, no keys asked for.
-- **Third parties see IP addresses only.** RIPEstat, Team Cymru (over DNS-over-HTTPS), ip-api and Cloudflare/Google DoH receive the IPs and hostnames being looked up, never your URLs or keys.
+- **Third parties see IP addresses only.** RIPEstat, Team Cymru (over DNS-over-HTTPS) and Cloudflare/Google DoH receive the IPs and hostnames being looked up, never your URLs or keys. ip-api is contacted only if you opt in with `--geo ipapi`.
 - **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output.
 - Shareable reports show endpoint **names**, not hosts, unless you pass `--show-hosts`.
 - Polite by default: 20 samples, 600 ms apart, 15 s timeout, backoff on 429, stop after 3 failures. The request count is printed.
@@ -89,6 +96,12 @@ Floor at 0. The deductions are printed next to the score. Weights are untested g
 ## What it can't see
 
 Nodes hidden from gossip, origins behind CDNs, shared carriers/power/buildings across different ASNs, and other regions (one vantage point). Free endpoints often differ from paid ones; run it with your own URLs.
+
+## Free CLI vs. paid tiers
+
+This repository is the free, Apache-2.0 CLI: `probe`, `report`, `diff`, and a bare-bones `watch` that repeats probes and prints drift to your terminal. It has no webhooks and no alert integrations, and that's on purpose.
+
+Scheduled monitoring with alerts (Slack, Discord, PagerDuty, webhooks), multi-region probes, and maintained incident data belong to the paid self-hosted tiers, which are not in this repository.
 
 ## Development
 

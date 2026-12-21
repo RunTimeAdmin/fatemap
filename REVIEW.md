@@ -26,7 +26,7 @@ With those rules, the Dec 21 scenario computes to **72/100** (the doc's mock-up 
 
 ## Risks to settle before charging money
 
-- **ip-api's free tier is non-commercial and HTTP-only.** Fine for a free CLI. For paid tiers, switch city lookups to a licensed source or a local database (the planned `--offline-asn`). The HTTP call also sends IPs in cleartext.
+- **ip-api is now opt-in.** Its free tier is non-commercial and plain HTTP, so geolocation is off by default (`defaults.geo: "off"`). Users can supply a local CSV (`--geo file.csv`) or opt in with `--geo ipapi`. With geo off, the shared-metro check is skipped and reports say so. Paid tiers should ship a licensed geo source.
 - **License:** Apache-2.0 for the free CLI (decided Dec 21). Paid pieces (scheduled watch, alerts, multi-region) are meant to live in a separate private repo under commercial terms.
 - **Live probing was verified on Dec 21** against the official endpoint, PublicNode and Pocket (see `examples/`). Unit tests still run offline against synthetic fixtures shaped like those responses. ip-api (plain HTTP) was blocked by that box's proxy, so city came back blank there; the tool degraded as designed.
 
@@ -34,7 +34,7 @@ With those rules, the Dec 21 scenario computes to **72/100** (the doc's mock-up 
 
 - Data files live in `src/sfm/data/` (not top-level `data/`) so `pip install` ships them.
 - `sfm diff` exits 1 when there's drift, 0 when not (the doc didn't define it).
-- `sfm watch` is a basic loop that prints and saves drift. No webhooks yet, as the doc allowed.
+- `sfm watch` stays bare-bones in the Apache-2.0 repo: it prints drift to the terminal and keeps the last snapshot. Webhooks and alert integrations are deliberately left out; they belong to the paid tier.
 - Output fails closed: if a configured secret survives into any rendered report or snapshot, the tool raises instead of writing it.
 - Ordinary URL path words like `/public` are not treated as secrets (an early version scrubbed "public" out of "publicnode").
 - The doc's label table says "four labels" but lists five. Cosmetic.

@@ -97,6 +97,8 @@ def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None 
     console.print(f"[bold]Redundancy score: {sc['value']} / 100[/bold]  ({sc['heuristic']} heuristic; weights not yet validated)")
     for dd in sc["deductions"]:
         console.print(f"  -{dd['points']:g}  {dd['reason']}", highlight=False)
+    if (s.get("settings") or {}).get("geo", "off") == "off":
+        console.print("City lookup was off, so shared-metro checks were skipped (use --geo to enable).", style="dim")
     rb = s.get("request_budget") or {}
     console.print(f"\nRequests sent: {rb.get('rpc_requests', 0)} JSON-RPC, {rb.get('ip_lookups', 0)} IP lookups "
                   f"(IP addresses only; no URLs or keys).", style="dim")
@@ -134,7 +136,11 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
         for b in s["failover"]["backups"]:
             out.append(f"- {b['name']}: {pct(b['node_share'])} of traffic on a node the primary uses; "
                        f"{pct(b['asn_share'])} on a network the primary depends on ({b['status']}).")
-    out += ["", "## What this can't see", "",
+    geo_off = (s.get("settings") or {}).get("geo", "off") == "off"
+    out += ["", "## What this can't see", ""]
+    if geo_off:
+        out.append("- City-level overlap: geolocation was off for this run, so shared-metro checks were skipped.")
+    out += [
             "- Nodes hidden from gossip, and origins behind CDNs.",
             "- Upstream carriers, power and buildings shared across different networks.",
             "- Other regions: results are from one vantage point.",
