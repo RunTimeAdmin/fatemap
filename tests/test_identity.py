@@ -35,7 +35,7 @@ def test_refusals_mark_unknown_and_stop_early():
     for status, body in [(400, "chain is not available on free plan"), (403, "API key is not allowed"), (429, "rate")]:
         calls = []
 
-        def h(req, status=status, body=body):
+        def h(req, status=status, body=body, calls=calls):
             calls.append(1)
             return httpx.Response(status, text=body)
 

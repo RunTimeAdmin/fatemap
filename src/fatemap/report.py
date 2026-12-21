@@ -9,7 +9,7 @@ from typing import Any
 from rich.console import Console
 from rich.table import Table
 
-from .graph import pct, short, visibility
+from .graph import pct, short
 from .redact import Redactor
 
 LEVEL_ORDER = ["CONFIRMED", "STRONG", "INFERRED", "INFO", "OPAQUE", "UNKNOWN"]
@@ -18,7 +18,12 @@ LEVEL_STYLE = {"CONFIRMED": "bold red", "STRONG": "red", "INFERRED": "yellow",
 
 
 def shareable(snapshot: dict[str, Any], show_hosts: bool) -> dict[str, Any]:
-    """Copy of the snapshot fit for sharing: hosts and front-door IPs removed unless asked."""
+    """Copy of the snapshot fit for sharing: endpoint hostnames removed unless asked.
+
+    IP addresses stay: front-door DNS addresses and backend gossip IPs are public
+    facts about the vendor, and they are the evidence behind the findings.
+    Secrets are scrubbed separately by the Redactor.
+    """
     s = copy.deepcopy(snapshot)
     if not show_hosts:
         for ep in s.get("endpoints", []):
@@ -58,6 +63,11 @@ def _err_cell(ep: dict) -> str:
     return f"refused: {status}{msg}".strip()[:90]
 
 
+def _latency_cell(i: dict) -> str:
+    ms = i.get("median_latency_ms")
+    return f"{ms:.0f} ms" if isinstance(ms, (int, float)) else "-"
+
+
 def iter_endpoint_rows(ep: dict, show_hosts: bool, repeat_labels: bool, code: bool = False):
     """Yield one list of cells per table row, for both the terminal and the Markdown table.
 
@@ -67,7 +77,7 @@ def iter_endpoint_rows(ep: dict, show_hosts: bool, repeat_labels: bool, code: bo
     """
     host = [ep.get("host", "")] if show_hosts else []
     if ep["status"] != "ok":
-        yield [ep["name"], *host, _err_cell(ep), "-", "-", _front_cell(ep)]
+        yield [ep["name"], *host, _err_cell(ep), "-", "-", "-", _front_cell(ep)]
         return
     for n, i in enumerate(ep["identities"]):
         lead = repeat_labels or n == 0
@@ -77,6 +87,7 @@ def iter_endpoint_rows(ep: dict, show_hosts: bool, repeat_labels: bool, code: bo
             *(host if lead else [""] * len(host)),
             f"`{ident}`" if code else ident,
             f"{i['count']}/{ep['samples']}",
+            _latency_cell(i),
             _backend_cell(i),
             _front_cell(ep) if lead else "",
         ]
@@ -91,6 +102,7 @@ def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None 
         table.add_column("Host")
     table.add_column("Answered by (node identity)")
     table.add_column("Samples", justify="right")
+    table.add_column("Median latency", justify="right")
     table.add_column("Node location (from gossip)")
     table.add_column("Front door (DNS)")
     for ep in s["endpoints"]:
@@ -130,7 +142,7 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
     out += ["", "## In plain English", ""]
     out += [f"- {line}" for line in s.get("summary", [])]
     out += ["", "## Endpoints", ""]
-    head = ["Endpoint"] + (["Host"] if show_hosts else []) + ["Node identity", "Samples", "Node location (gossip)", "Front door"]
+    head = ["Endpoint"] + (["Host"] if show_hosts else []) + ["Node identity", "Samples", "Median latency", "Node location (gossip)", "Front door"]
     out.append("| " + " | ".join(head) + " |")
     out.append("|" + "---|" * len(head))
     for ep in s["endpoints"]:

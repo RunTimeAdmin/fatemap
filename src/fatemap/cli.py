@@ -7,7 +7,7 @@ import json
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from rich.console import Console
@@ -22,7 +22,6 @@ from .report import render_html, render_json, render_markdown, render_terminal
 from .snapshot import diff as snap_diff
 from .snapshot import load as snap_load
 from .snapshot import save as snap_save
-
 
 
 def _stdout_utf8() -> None:
@@ -93,7 +92,7 @@ def cmd_probe(args: argparse.Namespace, console: Console) -> int:
     snap = run_probe(cfg, progress=progress)
     render_terminal(snap, red, console, show_hosts=args.show_hosts)
     if not args.no_save:
-        out = args.json_out or f"fatemap-snapshot-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
+        out = args.json_out or f"fatemap-snapshot-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.json"
         snap_save(snap, out, red)
         console.print(f"Snapshot saved to {out}", style="dim")
     return exit_code(snap["endpoints"], snap["findings"], cfg.policy.fail_on)
@@ -146,7 +145,7 @@ def cmd_watch(args: argparse.Namespace, console: Console) -> int:
         rc = exit_code(snap["endpoints"], snap["findings"], cfg.policy.fail_on)
         if last.exists():
             d = snap_diff(snap_load(last), snap)
-            stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            stamp = datetime.now(UTC).isoformat(timespec="seconds")
             if d["drift"]:
                 console.print(f"[bold yellow]{stamp} drift detected[/]")
                 for c in d["changes"]:

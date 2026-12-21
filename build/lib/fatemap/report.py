@@ -1,0 +1,221 @@
+"""Terminal, Markdown, HTML and JSON reports. All output passes through the redactor."""
+
+from __future__ import annotations
+
+import copy
+import html
+from typing import Any
+
+from rich.console import Console
+from rich.table import Table
+
+from .graph import pct, short
+from .redact import Redactor
+
+LEVEL_ORDER = ["CONFIRMED", "STRONG", "INFERRED", "INFO", "OPAQUE", "UNKNOWN"]
+LEVEL_STYLE = {"CONFIRMED": "bold red", "STRONG": "red", "INFERRED": "yellow",
+               "INFO": "cyan", "OPAQUE": "magenta", "UNKNOWN": "dim"}
+
+
+def shareable(snapshot: dict[str, Any], show_hosts: bool) -> dict[str, Any]:
+    """Copy of the snapshot fit for sharing: endpoint hostnames removed unless asked.
+
+    IP addresses stay: front-door DNS addresses and backend gossip IPs are public
+    facts about the vendor, and they are the evidence behind the findings.
+    Secrets are scrubbed separately by the Redactor.
+    """
+    s = copy.deepcopy(snapshot)
+    if not show_hosts:
+        for ep in s.get("endpoints", []):
+            ep.pop("host", None)
+    return s
+
+
+def _sorted_findings(snapshot: dict) -> list[dict]:
+    return sorted(snapshot.get("findings", []), key=lambda f: LEVEL_ORDER.index(f["level"]) if f["level"] in LEVEL_ORDER else 99)
+
+
+def _backend_cell(i: dict) -> str:
+    b = i.get("backend") or {}
+    if not i.get("in_cluster"):
+        return "not in public node list (hidden)"
+    if not b.get("asn"):
+        return f"{i.get('gossip_ip') or '?'}  ASN unknown"
+    loc = ", ".join(x for x in (b.get("city"), b.get("country")) if x)
+    return f"{i.get('gossip_ip')}  AS{b['asn']} {b.get('org') or ''}{'  ' + loc if loc else ''}  [{i.get('location_label')}]"
+
+
+def _front_cell(ep: dict) -> str:
+    fd = ep.get("front_door") or {}
+    if not fd.get("asns"):
+        return "unresolved"
+    asns = ", ".join(f"AS{a}" for a in fd["asns"])
+    org = fd.get("org") or ""
+    if fd.get("cdn_front"):
+        return f"{org} {asns} (CDN front, origin hidden)".strip()
+    return f"{org} {asns}".strip()
+
+
+def _err_cell(ep: dict) -> str:
+    err = (ep.get("errors") or [{}])[0]
+    msg = err.get("message") or ""
+    status = f"HTTP {err['http_status']} " if err.get("http_status") else ""
+    return f"refused: {status}{msg}".strip()[:90]
+
+
+def _latency_cell(i: dict) -> str:
+    ms = i.get("median_latency_ms")
+    return f"{ms:.0f} ms" if isinstance(ms, (int, float)) else "-"
+
+
+def iter_endpoint_rows(ep: dict, show_hosts: bool, repeat_labels: bool, code: bool = False):
+    """Yield one list of cells per table row, for both the terminal and the Markdown table.
+
+    repeat_labels=False blanks name, host and front door after an endpoint's first row
+    (terminal style); True repeats them on every row (Markdown, so each row stands alone).
+    code=True wraps node identities in backticks (Markdown).
+    """
+    host = [ep.get("host", "")] if show_hosts else []
+    if ep["status"] != "ok":
+        yield [ep["name"], *host, _err_cell(ep), "-", "-", "-", _front_cell(ep)]
+        return
+    for n, i in enumerate(ep["identities"]):
+        lead = repeat_labels or n == 0
+        ident = short(i["identity"], 12)
+        yield [
+            ep["name"] if lead else "",
+            *(host if lead else [""] * len(host)),
+            f"`{ident}`" if code else ident,
+            f"{i['count']}/{ep['samples']}",
+            _latency_cell(i),
+            _backend_cell(i),
+            _front_cell(ep) if lead else "",
+        ]
+
+
+def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None = None, show_hosts: bool = False) -> None:
+    console = console or Console()
+    s = redactor.deep(shareable(snapshot, show_hosts))
+    table = Table(title="FateMap", show_lines=False)
+    table.add_column("Endpoint")
+    if show_hosts:
+        table.add_column("Host")
+    table.add_column("Answered by (node identity)")
+    table.add_column("Samples", justify="right")
+    table.add_column("Median latency", justify="right")
+    table.add_column("Node location (from gossip)")
+    table.add_column("Front door (DNS)")
+    for ep in s["endpoints"]:
+        for row in iter_endpoint_rows(ep, show_hosts, repeat_labels=False):
+            table.add_row(*row)
+    console.print(table)
+    console.print()
+    console.print("[bold]FINDINGS[/bold]")
+    for f in _sorted_findings(s):
+        console.print(f"  [{LEVEL_STYLE.get(f['level'], '')}]\\[{f['level']}][/] {f['detail']}", highlight=False)
+    console.print()
+    console.print("[bold]IN PLAIN ENGLISH[/bold]")
+    for line in s.get("summary", []):
+        console.print(f"  - {line}", highlight=False)
+    console.print()
+    sc = s["score"]
+    console.print(f"[bold]Redundancy score: {sc['value']} / 100[/bold]  ({sc['heuristic']} heuristic; weights not yet validated)")
+    for dd in sc["deductions"]:
+        console.print(f"  -{dd['points']:g}  {dd['reason']}", highlight=False)
+    if (s.get("settings") or {}).get("geo", "off") == "off":
+        console.print("City lookup was off, so shared-metro checks were skipped (use --geo to enable).", style="dim")
+    rb = s.get("request_budget") or {}
+    console.print(f"\nRequests sent: {rb.get('rpc_requests', 0)} JSON-RPC, {rb.get('ip_lookups', 0)} IP lookups "
+                  f"(IP addresses only; no URLs or keys).", style="dim")
+
+
+def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False) -> str:
+    s = redactor.deep(shareable(snapshot, show_hosts))
+    out = ["# FateMap report", ""]
+    out.append(f"Probed {s.get('started_at')} from {s.get('probe_location') or 'one location (unlabelled)'}. "
+               f"{s['settings']['samples']} identity samples per endpoint.")
+    out.append("")
+    sc = s["score"]
+    out += [f"**Redundancy score: {sc['value']} / 100** ({sc['heuristic']} heuristic, weights not yet validated)", ""]
+    for dd in sc["deductions"]:
+        out.append(f"- −{dd['points']:g}: {dd['reason']}")
+    out += ["", "## In plain English", ""]
+    out += [f"- {line}" for line in s.get("summary", [])]
+    out += ["", "## Endpoints", ""]
+    head = ["Endpoint"] + (["Host"] if show_hosts else []) + ["Node identity", "Samples", "Median latency", "Node location (gossip)", "Front door"]
+    out.append("| " + " | ".join(head) + " |")
+    out.append("|" + "---|" * len(head))
+    for ep in s["endpoints"]:
+        for row in iter_endpoint_rows(ep, show_hosts, repeat_labels=True, code=True):
+            out.append("| " + " | ".join(row).replace("\n", " ") + " |")
+    out += ["", "## Findings", ""]
+    for f in _sorted_findings(s):
+        out.append(f"- **[{f['level']}]** {f['detail']}")
+    if s.get("failover"):
+        out += ["", "## Failover exposure", "", f"Primary: {s['failover']['primary']}", ""]
+        for b in s["failover"]["backups"]:
+            out.append(f"- {b['name']}: {pct(b['node_share'])} of traffic on a node the primary uses; "
+                       f"{pct(b['asn_share'])} on a network the primary depends on ({b['status']}).")
+    geo_off = (s.get("settings") or {}).get("geo", "off") == "off"
+    out += ["", "## What this can't see", ""]
+    if geo_off:
+        out.append("- City-level overlap: geolocation was off for this run, so shared-metro checks were skipped.")
+    out += [
+            "- Nodes hidden from gossip, and origins behind CDNs.",
+            "- Upstream carriers, power and buildings shared across different networks.",
+            "- Other regions: results are from one vantage point.",
+            "", "Labels: CONFIRMED = direct evidence; STRONG = solid indirect evidence; INFERRED = hint only; "
+            "OPAQUE/UNKNOWN = could not see. A good score means no shared fate was found, not that none exists."]
+    text = "\n".join(out) + "\n"
+    redactor.assert_clean(text)
+    return text
+
+
+def render_html(snapshot: dict, redactor: Redactor, show_hosts: bool = False) -> str:
+    md = render_markdown(snapshot, redactor, show_hosts)
+    body = []
+    in_table = False
+    for line in md.splitlines():
+        esc = html.escape(line)
+        if line.startswith("|"):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            if set(line.replace("|", "")) <= {"-"}:
+                continue
+            tag = "th" if not in_table else "td"
+            if not in_table:
+                body.append("<table>")
+                in_table = True
+            body.append("<tr>" + "".join(f"<{tag}>{html.escape(c)}</{tag}>" for c in cells) + "</tr>")
+            continue
+        if in_table:
+            body.append("</table>")
+            in_table = False
+        if line.startswith("# "):
+            body.append(f"<h1>{html.escape(line[2:])}</h1>")
+        elif line.startswith("## "):
+            body.append(f"<h2>{html.escape(line[3:])}</h2>")
+        elif line.startswith("- "):
+            body.append(f"<li>{_inline(html.escape(line[2:]))}</li>")
+        elif line.strip():
+            body.append(f"<p>{_inline(esc)}</p>")
+    if in_table:
+        body.append("</table>")
+    page = (
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>FateMap report</title>"
+        "<style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#1d1d1f}"
+        "table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{border:1px solid #ddd;padding:.35rem .5rem;text-align:left}"
+        "th{background:#f4f4f5}li{margin:.25rem 0}code{background:#f4f4f5;padding:0 .2rem}</style></head><body>"
+        + "\n".join(body) + "</body></html>\n"
+    )
+    redactor.assert_clean(page)
+    return page
+
+
+def _inline(text: str) -> str:
+    import re
+    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+    return re.sub(r"`(.+?)`", r"<code>\1</code>", text)
+
+
+def render_json(snapshot: dict, redactor: Redactor, show_hosts: bool = False) -> str:
+    return redactor.dumps(shareable(snapshot, show_hosts), indent=2) + "\n"

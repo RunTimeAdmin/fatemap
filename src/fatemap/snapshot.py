@@ -11,6 +11,11 @@ from .redact import Redactor
 
 SCHEMA = "fatemap.snapshot.v1"
 
+# A node both snapshots saw counts as drift when its share of an endpoint's traffic
+# moves by at least this much (0.10 = 10 percentage points). Pools rotate, so small
+# moves are noise; a 20% -> 5% overlap change is not.
+SHARE_DRIFT = 0.10
+
 
 def save(snapshot: dict[str, Any], path: str | Path, redactor: Redactor) -> None:
     Path(path).write_text(redactor.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
@@ -45,6 +50,7 @@ def _ep_view(ep: dict) -> dict[str, Any]:
     return {
         "status": visibility(ep),
         "identities": {i["identity"] for i in ep.get("identities", [])},
+        "shares": {i["identity"]: float(i.get("share") or 0) for i in ep.get("identities", [])},
         "backend_asns": {(i.get("backend") or {}).get("asn") for i in ep.get("identities", [])} - {None},
         "front_asns": set((ep.get("front_door") or {}).get("asns", [])),
         "cdn_front": bool((ep.get("front_door") or {}).get("cdn_front")),
@@ -75,6 +81,10 @@ def diff(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
             changes.append(f"{name}: new backend node(s) {', '.join(sorted(x[:8] + '…' for x in added))}")
         if gone:
             changes.append(f"{name}: backend node(s) no longer seen {', '.join(sorted(x[:8] + '…' for x in gone))}")
+        for ident in sorted(a["shares"].keys() & b["shares"].keys()):
+            sa, sb = a["shares"][ident], b["shares"][ident]
+            if abs(sb - sa) >= SHARE_DRIFT - 1e-9:
+                changes.append(f"{name}: node {ident[:8]}… share {round(sa * 100)}% -> {round(sb * 100)}%")
         if a["backend_asns"] != b["backend_asns"]:
             changes.append(f"{name}: backend networks {_asns(a['backend_asns'])} -> {_asns(b['backend_asns'])}")
         if a["front_asns"] != b["front_asns"] or a["cdn_front"] != b["cdn_front"]:

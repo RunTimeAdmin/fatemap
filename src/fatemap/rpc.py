@@ -9,8 +9,9 @@ Rules learned from the live probe on 2026-12-21:
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 import httpx
 
@@ -20,9 +21,7 @@ ALLOWED_METHODS = {
     "getIdentity",
     "getVersion",
     "getSlot",
-    "getHealth",
     "getClusterNodes",
-    "getLatestBlockhash",
 }
 
 RETRY_STATUSES = {429, 502, 503, 504}
@@ -61,7 +60,7 @@ class RpcClient:
         max_attempts: int = 3,
         backoff_base_s: float = 1.0,
         sleep: Callable[[float], None] = time.sleep,
-        budget: "RequestBudget | None" = None,
+        budget: RequestBudget | None = None,
     ):
         self.endpoint = endpoint
         self.http = http

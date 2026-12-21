@@ -1,0 +1,15 @@
+# Sourced past incidents by hosting network (ASN).
+# Add entries only with a public source. Keep the summary factual.
+incidents:
+  - asn: 20326
+    name: TeraSwitch Networks
+    date: 2026-08-12
+    summary: >-
+      Routing failure (default route leaked without attributes, spread by a
+      route reflector). About 90 validators offline for about 33 minutes;
+      28.83% of staked SOL delinquent, about 4.5 points short of the 33.34%
+      finality threshold.
+    sources:
+      - https://solanacompass.com/news/teraswitch-routing-failure-brought-solana-within-45-points-of-a-finality-halt
+      - https://solanafloor.com/news/solana-hit-86-of-its-halt-threshold
+      - https://coinpaprika.com/news/solana-neared-transaction-halt-33-minute

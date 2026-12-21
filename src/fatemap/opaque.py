@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
-from typing import Callable
+from collections.abc import Callable
 
 from .rpc import RpcClient
 

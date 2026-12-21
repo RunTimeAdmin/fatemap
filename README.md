@@ -85,8 +85,10 @@ Floor at 0. The deductions are printed next to the score. Weights are untested g
 |---|---|
 | 0 | No shared fate above `policy.fail_on`. |
 | 1 | Shared fate found. |
-| 2 | Couldn't complete: config error, or every endpoint failed. |
-| 3 | Partial: some endpoints UNKNOWN/OPAQUE and nothing shared among the rest. |
+| 2 | Couldn't complete: config error, unreadable snapshot, every endpoint failed, or output refused because a secret would have leaked. |
+| 3 | Partial: nothing shared among what we could see, but some endpoints were UNKNOWN, OPAQUE or only partly visible. |
+
+`fatemap diff` and `fatemap watch` use the same codes differently: `0` no drift, `1` drift, `2` couldn't complete. Drift means a backend node appeared or disappeared, a node's share of an endpoint's traffic moved by 10 percentage points or more, a backend or front-door network changed, or a shared-fate finding appeared or cleared.
 
 ## Privacy and safety
 
@@ -94,7 +96,7 @@ Floor at 0. The deductions are printed next to the score. Weights are untested g
 - **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`. No transactions, no wallets, no keys asked for.
 - **Third parties see IP addresses only.** RIPEstat, Team Cymru (over DNS-over-HTTPS) and Cloudflare/Google DoH receive the IPs and hostnames being looked up, never your URLs or keys. ip-api is contacted only if you opt in with `--geo ipapi`.
 - **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output.
-- Shareable reports show endpoint **names**, not hosts, unless you pass `--show-hosts`.
+- Shareable reports show endpoint **names**, not hosts, unless you pass `--show-hosts`. Vendor IP addresses (front-door DNS answers, backend gossip IPs) stay in, because they are the evidence.
 - Polite by default: 20 samples, 600 ms apart, 15 s timeout, backoff on 429, stop after 3 failures. The request count is printed.
 
 ## What it can't see

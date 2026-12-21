@@ -1,6 +1,6 @@
 import httpx
-
 from fakeworld import CLUSTER, OFFICIAL_ID
+
 from fatemap.cluster import ClusterIndex, fetch_cluster, split_host_port
 from fatemap.config import Endpoint
 from fatemap.rpc import RpcClient
