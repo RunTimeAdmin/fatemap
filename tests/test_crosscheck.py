@@ -200,7 +200,7 @@ def test_too_few_answers_is_not_a_pass():
 
 def test_junk_answers_do_not_crash():
     r = _checker(itertools.cycle([True, "x", None, -1, 0]), itertools.repeat((["A"], {}))).result(ids(A=20))
-    assert r["status"] == "unavailable" and r["fingerprints"] == [] and r["errors"][0]["message"] == "batch had no identity in it"
+    assert r["status"] == "unavailable" and r["fingerprints"] == [] and {e["call"]: e["message"] for e in r["errors"] if e["call"] == "batch"} == {"batch": "batch had no identity in it"}
 
 
 def test_rounds_are_spread_between_samples_and_capped():

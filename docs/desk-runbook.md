@@ -48,7 +48,7 @@ Exit code: `0` no shared node, `1` shared node found, `2` couldn't run, `3` part
 | INFERRED | A hint: vendor header, city lookup, or a shared node identity the cross-check contradicts. |
 | OPAQUE / UNKNOWN | Couldn't see behind it (CDN, hidden node) or it refused. Never means "safe." |
 
-Some providers answer `getIdentity` from a different node than the one serving your other calls. FateMap cross-checks for that and says so ("names different nodes depending on how you ask"). If a provider refuses batched calls, it says it couldn't check. Some name their own staked validator every time; FateMap flags that, because it may be a fixed answer and not the node serving you. A shared node means the same identity came back, not that a set share of your traffic lands there.
+Some providers answer `getIdentity` from a different node than the one serving your other calls. FateMap cross-checks for that and says so ("names different nodes depending on how you ask"). If a provider refuses batched calls, or half the check gives nothing to compare, it says so instead of passing it. Some name their own staked validator every time; FateMap flags that, because it may be a fixed answer and not the node serving you. A shared node means the same identity came back, not that a set share of your traffic lands there.
 
 The score (0 to 100) is a v0.1 heuristic with untested weights, and there is none unless at least two endpoints answered. The findings matter more than the number.
 

@@ -1,10 +1,16 @@
 """What the first keyed run (Helius, Alchemy, official; 2026-12-21) showed the report was missing."""
 
+import itertools
+import json
+
+import httpx
 import pytest
 from fakeworld import OFFICIAL_ID, POCKET_A, FakeWorld
+from test_crosscheck import _checker, _client, ids
 from test_score import INC, ep
 
 from fatemap.config import ConfigError, parse_config
+from fatemap.crosscheck import CrossChecker
 from fatemap.graph import analyze
 from fatemap.probe import run_probe
 from fatemap.redact import Redactor
@@ -98,3 +104,41 @@ def test_stale_failover_says_what_to_do():
     with pytest.raises(ConfigError, match="names 'publicnode', but your endpoints are helius, alchemy.*delete the failover block"):
         parse_config({"version": 1, "failover": {"primary": "publicnode"}, "endpoints": [
             {"name": "helius", "url": "https://a.test"}, {"name": "alchemy", "url": "https://b.test"}]})
+
+
+@pytest.mark.parametrize("junk, said", [(0, "answered 0"), (None, "answered NoneType"), ("k3y", "answered str")])
+def test_fixed_identity_with_no_usable_slots_is_partial_not_a_pass(junk, said):
+    asked = []
+
+    def slots():
+        while True:
+            asked.append(1)
+            yield junk
+    r = _checker(slots(), itertools.repeat((V, junk))).result(ids(**{V: 20}))
+    assert r["status"] == "partial" and r["single_reads"] == 0 and len(asked) == 2  # no point asking again
+    [f] = found(analyze([{**validator_ep(), "cross_check": {**r, "nodes": []}}], {}), "cross_check_incomplete")
+    assert f["level"] == "UNKNOWN" and said in f["detail"] and "k3y" not in f["detail"]
+
+
+def test_slots_only_on_one_side_is_partial():
+    assert _checker(itertools.repeat(5), itertools.repeat(("A", 0))).result(ids(A=20))["status"] == "partial"
+    assert _checker(itertools.repeat(0), itertools.repeat(("A", 5))).result(ids(A=20))["status"] == "partial"
+
+
+def test_failed_single_read_keeps_its_own_error():
+    def handler(req):
+        body = json.loads(req.content)
+        if isinstance(body, dict):
+            return httpx.Response(403, json={"error": {"code": -1, "message": "not on your plan"}})
+        return httpx.Response(200, json=[{"id": body[0]["id"], "result": {"identity": "A"}}, {"id": body[1]["id"], "result": 5}])
+    c = CrossChecker(_client(handler), 8, 20, 0, lambda s: None)
+    for i in range(20):
+        c.after_sample(i)
+    r = c.result(ids(A=20))
+    assert r["status"] == "partial" and [e["message"] for e in r["errors"]] == ["not on your plan"]
+
+
+def test_split_batches_name_no_node():
+    # Value 7 came back next to both A and B, so B's value 9 can't be trusted to be B's either.
+    r = _checker(itertools.repeat(9), itertools.cycle([("A", 7), ("B", 7), ("B", 9), ("A", 9)])).result(ids(A=10, B=10))
+    assert r["batch_may_be_split"] is True and r["single_reads_by_node"] == {}
