@@ -94,7 +94,7 @@ Nodes found only by the cross-check are located like any other. If two endpoints
 Start at 100 and subtract:
 
 - up to **40** for a shared backend node, scaled by overlap (sum of the smaller share for each shared node, using whichever way of asking overlaps most);
-- **25** for a shared network (ASN) through *different* nodes or through front doors (CDN or gateway);
+- up to **25** for a shared network (ASN) through *different* nodes or through front doors (CDN or gateway), scaled by overlap the same way. A front door carries every request, so it counts as 100%;
 - **10** for backends in one metro but different networks (approximate; only when a city lookup is on);
 - **10** for depending on a network with a past incident (`src/fatemap/data/incidents.yaml`);
 - up to **15** for what we couldn't see (average hidden share of samples).
