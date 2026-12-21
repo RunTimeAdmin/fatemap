@@ -378,7 +378,8 @@ export function start({ canvas, labelBox, onPick = () => {} }) {
   let frame = 0;
   let last = 0;
   function tick(now) {
-    draw(Math.min((now - last) / 1000, 0.05));
+    // The first frame's time can be earlier than `last`. Never step backward.
+    draw(Math.min(Math.max((now - last) / 1000, 0), 0.05));
     last = now;
     frame = requestAnimationFrame(tick);
   }
