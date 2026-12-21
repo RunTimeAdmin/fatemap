@@ -1,11 +1,10 @@
 import json
 
-import httpx
 import pytest
 import yaml
+from fakeworld import WORLD_CONFIG, FakeWorld
 
 import fatemap.cli as cli
-from fakeworld import WORLD_CONFIG, FakeWorld
 from fatemap.probe import run_probe
 
 

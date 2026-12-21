@@ -19,11 +19,16 @@ from __future__ import annotations
 from itertools import combinations
 from typing import Any
 
+from .exitcodes import ExitCode
+
 W_NODE = 40.0
 W_ASN = 25.0
 W_METRO = 10.0
 W_INCIDENT = 10.0
 W_BLIND = 15.0
+
+# One getSlot per endpoint, taken back to back. ~400 ms per slot, so 150 slots is about a minute.
+SLOT_LAG_WARN = 150
 
 STRONG_LEVELS = {"CONFIRMED", "STRONG"}
 
@@ -282,6 +287,11 @@ def analyze(
             vs = ", ".join(v.get("solana-core") or "?" for v in e["versions"])
             findings.append({"level": "INFERRED", "type": "pool", "endpoints": [e["name"]],
                              "detail": f"{e['name']} returned mixed software versions ({vs}): a pool of different nodes."})
+        lag = e.get("slot_lag")
+        if isinstance(lag, int) and lag >= SLOT_LAG_WARN:
+            findings.append({"level": "INFO", "type": "slot_lag", "endpoints": [e["name"]], "slot_lag": lag,
+                             "detail": f"{e['name']} was {lag} slots (about {round(lag * 0.4)} s) behind the freshest "
+                                       f"endpoint when sampled. A stale backup fails you quietly. One sample, so recheck."})
 
     # 6. Failover exposure.
     failover_out = None
@@ -356,6 +366,10 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
         lines.append(f"{len(unknown)} endpoint{'s' if len(unknown) > 1 else ''} could not be checked: {', '.join(unknown)}.")
     if opaque:
         lines.append(f"{len(opaque)} endpoint{'s hide their' if len(opaque) > 1 else ' hides its'} backend: {', '.join(opaque)}.")
+    if largest and len(largest["endpoints"]) >= 2:
+        what = f"node {short(largest['key'])}" if largest["type"] == "shared_node" else largest["key"]
+        lines.append(f"Largest shared group: {len(largest['endpoints'])} of {len(endpoints)} endpoints "
+                     f"({', '.join(largest['endpoints'])}) depend on {what}.")
     if not lines:
         lines.append("No shared fate found among the endpoints we could see into. That is not the same as safe.")
     # De-duplicate while keeping order.
@@ -363,9 +377,9 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
     return [x for x in lines if not (x in seen or seen.add(x))]
 
 
-def exit_code(endpoints: list[dict], findings: list[dict], fail_on: str) -> int:
+def exit_code(endpoints: list[dict], findings: list[dict], fail_on: str) -> ExitCode:
     if not endpoints or all(e.get("status") != "ok" for e in endpoints):
-        return 2
+        return ExitCode.FAILED
     types = {
         "confirmed_shared_node": lambda f: f["type"] == "shared_node",
         "shared_asn": lambda f: f["type"] == "shared_node"
@@ -373,7 +387,7 @@ def exit_code(endpoints: list[dict], findings: list[dict], fail_on: str) -> int:
         "any_inferred": lambda f: f["type"] in ("shared_node", "shared_asn", "shared_metro"),
     }
     if any(types[fail_on](f) for f in findings):
-        return 1
+        return ExitCode.SHARED
     if any(visibility(e) in ("UNKNOWN", "OPAQUE", "PARTIAL") for e in endpoints):
-        return 3
-    return 0
+        return ExitCode.PARTIAL
+    return ExitCode.CLEAN

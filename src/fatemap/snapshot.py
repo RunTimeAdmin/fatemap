@@ -11,15 +11,38 @@ from .redact import Redactor
 
 SCHEMA = "fatemap.snapshot.v1"
 
+# A node both snapshots saw counts as drift when its share of an endpoint's traffic
+# moves by at least this much (0.10 = 10 percentage points). Pools rotate, so small
+# moves are noise; a 20% -> 5% overlap change is not.
+SHARE_DRIFT = 0.10
+
 
 def save(snapshot: dict[str, Any], path: str | Path, redactor: Redactor) -> None:
-    Path(path).write_text(redactor.dumps(snapshot, indent=2) + "\n")
+    Path(path).write_text(redactor.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+
+
+_REQUIRED = {"schema": str, "settings": dict, "endpoints": list, "findings": list, "score": dict}
+_REQUIRED_ENDPOINT = {"name": str, "status": str, "identities": list}
 
 
 def load(path: str | Path) -> dict[str, Any]:
-    data = json.loads(Path(path).read_text())
-    if data.get("schema") != SCHEMA:
+    """Load a snapshot. A malformed file raises ValueError (exit 2), not a KeyError deep in a renderer."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}: not valid JSON ({exc.msg})") from exc
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise ValueError(f"{path}: not an {SCHEMA} file")
+    problems = [f"{k} (expected {t.__name__})" for k, t in _REQUIRED.items() if not isinstance(data.get(k), t)]
+    for i, ep in enumerate(data.get("endpoints") or []):
+        if not isinstance(ep, dict):
+            problems.append(f"endpoints[{i}] is not an object")
+            continue
+        problems += [f"endpoints[{i}].{k}" for k, t in _REQUIRED_ENDPOINT.items() if not isinstance(ep.get(k), t)]
+    if isinstance(data.get("score"), dict) and not isinstance(data["score"].get("deductions"), list):
+        problems.append("score.deductions")
+    if problems:
+        raise ValueError(f"{path}: malformed snapshot: missing or wrong type: {', '.join(problems)}")
     return data
 
 
@@ -27,6 +50,7 @@ def _ep_view(ep: dict) -> dict[str, Any]:
     return {
         "status": visibility(ep),
         "identities": {i["identity"] for i in ep.get("identities", [])},
+        "shares": {i["identity"]: float(i.get("share") or 0) for i in ep.get("identities", [])},
         "backend_asns": {(i.get("backend") or {}).get("asn") for i in ep.get("identities", [])} - {None},
         "front_asns": set((ep.get("front_door") or {}).get("asns", [])),
         "cdn_front": bool((ep.get("front_door") or {}).get("cdn_front")),
@@ -57,6 +81,10 @@ def diff(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
             changes.append(f"{name}: new backend node(s) {', '.join(sorted(x[:8] + '…' for x in added))}")
         if gone:
             changes.append(f"{name}: backend node(s) no longer seen {', '.join(sorted(x[:8] + '…' for x in gone))}")
+        for ident in sorted(a["shares"].keys() & b["shares"].keys()):
+            sa, sb = a["shares"][ident], b["shares"][ident]
+            if abs(sb - sa) >= SHARE_DRIFT - 1e-9:
+                changes.append(f"{name}: node {ident[:8]}… share {round(sa * 100)}% -> {round(sb * 100)}%")
         if a["backend_asns"] != b["backend_asns"]:
             changes.append(f"{name}: backend networks {_asns(a['backend_asns'])} -> {_asns(b['backend_asns'])}")
         if a["front_asns"] != b["front_asns"] or a["cdn_front"] != b["cdn_front"]:

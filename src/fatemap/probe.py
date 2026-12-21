@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 
@@ -34,7 +35,7 @@ def run_probe(
     lookup_http: httpx.Client | None = None,
     sleep: Callable[[float], None] = time.sleep,
     system_resolver: Callable[[str], list[str]] = resolve_system,
-    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
     progress: Progress = _noop,
 ) -> dict[str, Any]:
     d = cfg.defaults

@@ -1,6 +1,6 @@
 import httpx
-
 from fakeworld import FakeWorld
+
 from fatemap.asn import AsnResolver, _cymru_origin_name, combine
 
 

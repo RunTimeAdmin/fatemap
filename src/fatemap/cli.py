@@ -1,4 +1,4 @@
-"""fatemap command line. Exit codes: 0 clean, 1 shared fate, 2 could not complete, 3 partial."""
+"""fatemap command line. Exit codes live in exitcodes.ExitCode."""
 
 from __future__ import annotations
 
@@ -7,13 +7,14 @@ import json
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from rich.console import Console
 
 from . import __version__
 from .config import ConfigError, load_config, resolve_geo
+from .exitcodes import ExitCode
 from .graph import exit_code
 from .probe import run_probe
 from .redact import Redactor
@@ -22,7 +23,15 @@ from .snapshot import diff as snap_diff
 from .snapshot import load as snap_load
 from .snapshot import save as snap_save
 
-EXIT_CLEAN, EXIT_SHARED, EXIT_FAILED, EXIT_PARTIAL = 0, 1, 2, 3
+
+def _stdout_utf8() -> None:
+    """Windows consoles and pipes default to cp1252, which can't encode the − and … in reports."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        try:
+            reconfigure(encoding="utf-8")
+        except (ValueError, OSError):
+            pass
 
 
 def _parse_every(value: str) -> float:
@@ -83,7 +92,7 @@ def cmd_probe(args: argparse.Namespace, console: Console) -> int:
     snap = run_probe(cfg, progress=progress)
     render_terminal(snap, red, console, show_hosts=args.show_hosts)
     if not args.no_save:
-        out = args.json_out or f"fatemap-snapshot-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
+        out = args.json_out or f"fatemap-snapshot-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.json"
         snap_save(snap, out, red)
         console.print(f"Snapshot saved to {out}", style="dim")
     return exit_code(snap["endpoints"], snap["findings"], cfg.policy.fail_on)
@@ -97,16 +106,18 @@ def cmd_report(args: argparse.Namespace, console: Console) -> int:
     red = Redactor(secrets)
     text = {"md": render_markdown, "html": render_html, "json": render_json}[args.format](snap, red, args.show_hosts)
     if args.out:
-        Path(args.out).write_text(text)
+        Path(args.out).write_text(text, encoding="utf-8")
         console.print(f"Report written to {args.out}", style="dim")
     else:
+        _stdout_utf8()
         sys.stdout.write(text)
-    return EXIT_CLEAN
+    return ExitCode.CLEAN
 
 
 def cmd_diff(args: argparse.Namespace, console: Console) -> int:
     d = snap_diff(snap_load(args.old), snap_load(args.new))
     if args.json:
+        _stdout_utf8()
         sys.stdout.write(json.dumps(d, indent=2, default=str) + "\n")
     else:
         if not d["drift"]:
@@ -118,7 +129,7 @@ def cmd_diff(args: argparse.Namespace, console: Console) -> int:
         for f in d["resolved_findings"]:
             console.print(f"  - [{f['level']}] {f['detail']}", highlight=False)
         console.print(f"Score: {d['score']['old']} -> {d['score']['new']}")
-    return EXIT_SHARED if d["drift"] else EXIT_CLEAN
+    return ExitCode.SHARED if d["drift"] else ExitCode.CLEAN
 
 
 def cmd_watch(args: argparse.Namespace, console: Console) -> int:
@@ -126,7 +137,7 @@ def cmd_watch(args: argparse.Namespace, console: Console) -> int:
     state.mkdir(parents=True, exist_ok=True)
     last = state / "last.json"
     runs = 0
-    rc = EXIT_CLEAN
+    rc = ExitCode.CLEAN
     while True:
         cfg = load_config(args.config)
         red = Redactor(cfg.secrets, cfg.defaults.redact_headers, enabled=cfg.defaults.redact)
@@ -134,7 +145,7 @@ def cmd_watch(args: argparse.Namespace, console: Console) -> int:
         rc = exit_code(snap["endpoints"], snap["findings"], cfg.policy.fail_on)
         if last.exists():
             d = snap_diff(snap_load(last), snap)
-            stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            stamp = datetime.now(UTC).isoformat(timespec="seconds")
             if d["drift"]:
                 console.print(f"[bold yellow]{stamp} drift detected[/]")
                 for c in d["changes"]:
@@ -152,17 +163,20 @@ def cmd_watch(args: argparse.Namespace, console: Console) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    _stdout_utf8()
     console = Console()
     try:
         return {"probe": cmd_probe, "report": cmd_report, "diff": cmd_diff, "watch": cmd_watch}[args.cmd](args, console)
     except ConfigError as exc:
         console.print(f"[red]config error:[/red] {exc}")
-        return EXIT_FAILED
-    except (OSError, ValueError) as exc:
-        console.print(f"[red]error:[/red] {exc}")
-        return EXIT_FAILED
+        return ExitCode.FAILED
     except KeyboardInterrupt:
-        return EXIT_FAILED
+        return ExitCode.FAILED
+    except (OSError, ValueError, RuntimeError) as exc:
+        # RuntimeError is what the redactor raises when a secret survives into output.
+        # Uncaught, Python would exit 1, which CI reads as "shared fate found".
+        console.print(f"[red]error:[/red] {exc}")
+        return ExitCode.FAILED
 
 
 if __name__ == "__main__":

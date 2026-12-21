@@ -2,8 +2,8 @@ import json
 
 import httpx
 import pytest
-
 from fakeworld import FakeWorld
+
 from fatemap.config import parse_config
 from fatemap.probe import run_probe
 from fatemap.redact import Redactor, redact_url
@@ -78,6 +78,7 @@ def _no_secrets(text):
 
 def test_no_secret_in_any_output(keyed_world, tmp_path, capsys):
     from rich.console import Console
+
     from fatemap.snapshot import save
     cfg, snap = keyed_world
     red = Redactor(cfg.secrets)

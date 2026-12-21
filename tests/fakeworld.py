@@ -104,8 +104,6 @@ class FakeWorld:
             return rpc_ok(rid, 330_000_000, headers)
         if method == "getClusterNodes":
             return rpc_ok(rid, CLUSTER, headers)
-        if method == "getHealth":
-            return rpc_ok(rid, "ok", headers)
         return rpc_err(rid, -32601, "Method not found")
 
     # -- DoH ---------------------------------------------------------------
