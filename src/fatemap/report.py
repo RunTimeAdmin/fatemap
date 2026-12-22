@@ -12,7 +12,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from .graph import is_validator, pct, short, visibility
-from .redact import Redactor
+from .redact import Redactor, map_strings, md_escape, md_unescape, one_line
 
 LEVEL_ORDER = ["CONFIRMED", "STRONG", "INFERRED", "INFO", "OPAQUE", "UNKNOWN"]
 LEVEL_STYLE = {"CONFIRMED": "bold red", "STRONG": "red", "INFERRED": "yellow",
@@ -26,7 +26,8 @@ def shareable(snapshot: dict[str, Any], show_hosts: bool) -> dict[str, Any]:
     facts about the vendor, and they are the evidence behind the findings.
     Secrets are scrubbed separately by the Redactor.
     """
-    s = copy.deepcopy(snapshot)
+    # Cleaned again here: a snapshot can be old, or come from someone else.
+    s = map_strings(copy.deepcopy(snapshot), one_line)
     if show_hosts:
         return s
     names = [ep["name"].lower() for ep in s.get("endpoints", [])]
@@ -167,8 +168,9 @@ def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None 
 
 def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False) -> str:
     s = redactor.deep(shareable(snapshot, show_hosts))
+    esc = md_escape  # everything that can hold a vendor's or a user's text goes through this
     out = ["# FateMap report", ""]
-    out.append(f"Probed {s.get('started_at')} from {s.get('probe_location') or 'one location (unlabelled)'}. "
+    out.append(f"Probed {s.get('started_at')} from {esc(s.get('probe_location') or '') or 'one location (unlabelled)'}. "
                f"{s['settings']['samples']} identity samples per endpoint"
                + (f", up to {s['settings']['cross_check']} cross-check rounds." if s["settings"].get("cross_check") else "."))
     out.append("")
@@ -178,20 +180,21 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
     for dd in sc["deductions"]:
         out.append(f"- −{dd['points']:g}: {dd['reason']}")
     out += ["", "## In plain English", ""]
-    out += [f"- {line}" for line in s.get("summary", [])]
+    out += [f"- {esc(line)}" for line in s.get("summary", [])]
     out += ["", "## Endpoints", ""]
     head = ["Endpoint"] + (["Host"] if show_hosts else []) + ["Node identity", "Samples", "Median latency", "Node location (gossip)", "Front door"]
     out.append("| " + " | ".join(head) + " |")
     out.append("|" + "---|" * len(head))
     for ep in s["endpoints"]:
         for row in iter_endpoint_rows(ep, show_hosts, repeat_labels=True, code=True):
-            out.append("| " + " | ".join(c.replace("|", "\\|") for c in row).replace("\n", " ") + " |")
+            out.append("| " + " | ".join(esc(c).replace("|", "\\|") for c in row).replace("\n", " ") + " |")
     out += ["", "## Findings", ""]
     for f in _sorted_findings(s):
-        out.append(f"- **[{f['level']}]** {f['detail']}")
+        out.append(f"- **[{f['level']}]** {esc(f['detail'])}")
     if s.get("failover"):
-        out += ["", "## Failover exposure", "", f"Primary: {s['failover']['primary']}", ""]
+        out += ["", "## Failover exposure", "", f"Primary: {esc(s['failover']['primary'])}", ""]
         for b in s["failover"]["backups"]:
+            b = map_strings(b, esc) | {"asn_via": {esc(n): h for n, h in (b.get("asn_via") or {}).items()}}
             if not b.get("checked", True):
                 out.append(f"- {b['name']}: not checked, because it or the primary answered nothing ({b['status']}).")
                 continue
@@ -226,6 +229,7 @@ def render_html(snapshot: dict, redactor: Redactor, show_hosts: bool = False) ->
     body = []
     in_table = False
     for line in md.splitlines():
+        line = md_unescape(line)  # back to plain text; html.escape makes it safe here
         esc = html.escape(line)
         if line.startswith("|"):
             cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().removeprefix("|").removesuffix("|"))]
