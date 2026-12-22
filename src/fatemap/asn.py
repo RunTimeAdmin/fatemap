@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from .dnsinfo import doh_query
+from .fetch import fetch
 from .redact import map_strings, one_line
 
 RIPE = "https://stat.ripe.net/data"
@@ -95,9 +96,12 @@ class AsnResolver:
 
     def _get_json(self, url: str, params: dict | None = None) -> Any:
         self.lookups_sent += 1
-        resp = self.http.get(url, params=params, timeout=self.timeout_s)
+        resp = fetch(self.http, "GET", url, params=params, timeout=self.timeout_s)
         resp.raise_for_status()
-        body = resp.json()
+        try:
+            body = resp.json()
+        except RecursionError:
+            body = None
         if not isinstance(body, dict):
             raise ValueError("lookup source didn't return a JSON object")
         return map_strings(body, one_line)

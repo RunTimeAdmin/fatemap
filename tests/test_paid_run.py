@@ -11,7 +11,7 @@ from test_score import INC, ep
 
 from fatemap.config import ConfigError, parse_config
 from fatemap.crosscheck import CrossChecker
-from fatemap.graph import analyze
+from fatemap.graph import analyze, exit_code, visibility
 from fatemap.probe import run_probe
 from fatemap.redact import Redactor
 from fatemap.report import render_markdown
@@ -70,7 +70,7 @@ def test_validator_identity_leaves_the_front_door_evidence_standing():
     assert shared["level"] == "STRONG" and "helius: front door; official: front door + backend 100%" in shared["detail"]
     inc = next(f for f in found(res, "incident_network") if f["endpoints"] == ["helius"])
     assert inc["level"] == "STRONG" and "(TeraSwitch) through its front door," in inc["detail"]
-    assert res["score"]["value"] == 65  # as on the day
+    assert res["score"]["value"] == 58  # 65 before Dec 22, when a fixed validator name counted as seeing the node
     how = "(official: front door + backend; helius: front door)"
     assert f"100% of official's samples depend on a network your primary (helius) also depends on {how}." in res["summary"]
     assert "2 of your 2 endpoints depend on AS20326 (AS20326 org) (helius: front door; official: front door + backend)." \
@@ -78,6 +78,29 @@ def test_validator_identity_leaves_the_front_door_evidence_standing():
     assert "helius's front door is on AS20326 (TeraSwitch), the network behind the 2026-08-12 incident." in res["summary"]
     assert "official runs on AS20326 (TeraSwitch), the network behind the 2026-08-12 incident." in res["summary"]
     assert not any("helius runs on" in x for x in res["summary"])
+
+
+def test_a_fixed_validator_name_is_not_a_clean_bill():
+    other = ep("other", [("B", 1.0, 7, None, True)], [7])
+    e = validator_ep(front=[1])
+    e["cross_check"] = {"status": "partial", "nodes": [dict(i) for i in e["identities"]]}
+    res = analyze([e, other], {})
+    assert visibility(e) == "OPAQUE" and res["score"]["value"] == 92  # 15 points x half the samples
+    assert exit_code([e, other], res["findings"], "confirmed_shared_node") == 3
+    assert not any("hides its backend" in x for x in res["summary"])  # the validator line already covers it
+    assert any(x.startswith("helius names the same staked validator") for x in res["summary"])
+
+
+def test_the_dec_21_run_scores_60():
+    alchemy = ep("alchemy", [("A", 0.5, 16276, None, True), ("B", 0.5, 16276, None, True)], [16276])
+    res = analyze([agreed(validator_ep(front=[20326])), alchemy, official()], INC)
+    assert [d["points"] for d in res["score"]["deductions"]] == [25, 10, 5] and res["score"]["value"] == 60
+
+
+def test_a_validator_you_reach_at_its_own_address_is_visible():
+    e = validator_ep(front=[20326])
+    e["identities"][0]["location_label"] = "CONFIRMED"  # DNS address == gossip address
+    assert visibility(e) == "VISIBLE"
 
 
 def test_validator_address_alone_is_only_a_hint():

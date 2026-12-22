@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
-from .rpc import RpcClient
+from .rpc import RpcClient, uint
 
 # Headers whose names suggest the operator is telling us where the backend is.
 CLUE_HEADER_RE = re.compile(r"(region|datacenter|data-center|\bdc\b|-dc$|node|pop|backend|colo|server-id|location)", re.I)
@@ -15,11 +15,12 @@ CLUE_HEADER_RE = re.compile(r"(region|datacenter|data-center|\bdc\b|-dc$|node|po
 EDGE_HEADERS = {"cf-ray", "x-served-by", "x-cache", "x-amz-cf-pop", "x-amz-cf-id", "x-azure-ref"}
 
 
-def header_clues(headers: dict[str, str]) -> list[dict[str, str]]:
+def header_clues(headers: dict[str, str], private: Collection[str] = ()) -> list[dict[str, str]]:
+    """private: header names whose values must not be shown, so they can't serve as clues either."""
     clues = []
     for k, v in headers.items():
         kl = k.lower()
-        if kl in EDGE_HEADERS:
+        if kl in EDGE_HEADERS or kl in private:
             continue
         if kl.startswith("x-") and CLUE_HEADER_RE.search(kl):
             clues.append({"header": kl, "value": str(v)[:80]})
@@ -42,7 +43,7 @@ def sample_versions(
             continue
         core, fs = r.result.get("solana-core"), r.result.get("feature-set")
         # Real versions are short, like "4.5.1". Whatever else a provider sends is cut down before it's quoted.
-        counts[(core[:40] if isinstance(core, str) else None, fs if isinstance(fs, int) else None)] += 1
+        counts[(core[:40] if isinstance(core, str) else None, uint(fs))] += 1
     return [
         {"solana-core": core, "feature-set": fs, "count": n}
         for (core, fs), n in counts.most_common()
@@ -51,4 +52,4 @@ def sample_versions(
 
 def get_slot(client: RpcClient) -> int | None:
     r = client.call("getSlot")
-    return r.result if r.ok and isinstance(r.result, int) else None
+    return uint(r.result) if r.ok else None

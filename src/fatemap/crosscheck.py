@@ -23,14 +23,14 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
-from .rpc import RpcClient, RpcResult
+from .rpc import RpcClient, RpcResult, uint
 from .stats import ALPHA, p_value
 
 MAX_FAILURES = 2  # a provider that refuses batches will keep refusing them
 
 
 def _slot(value: Any) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+    return uint(value) or None  # 0 is no fingerprint
 
 
 class CrossChecker:

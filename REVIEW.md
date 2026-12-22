@@ -31,6 +31,9 @@ One endpoint scored 100, and none answering scored 85. Now there is no score bel
 **9. The shared-network penalty was all or nothing.**
 Any shared network cost 25 points, even at 8% overlap, so three live runs of one unchanged setup scored 60, 59 and 78. It now scales with overlap, like the shared-node penalty.
 
+**10. A fixed validator name was scored as a node we could see (found in the Dec 22 audit).**
+FateMap flagged the fixed name and said its address isn't where your calls go, then gave full visibility credit for that address. An endpoint like that could reach 100 and exit 0. It now counts as hidden. The keyed Dec 21 run (Helius, Alchemy, official) goes from 65 to 60, and its exit code from 0 to 3. Its findings don't change.
+
 With those rules, the Dec 21 scenario computes to **72/100** (the doc's mock-up showed a placeholder 62): −8 shared node (20% overlap), −10 TeraSwitch incident network, −10.5 for not seeing 70% of traffic.
 
 ## Risks to settle before charging money

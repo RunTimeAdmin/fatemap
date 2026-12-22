@@ -6,7 +6,7 @@ import ipaddress
 from dataclasses import dataclass, field
 from typing import Any
 
-from .rpc import RpcClient
+from .rpc import RpcClient, uint
 
 
 def split_host_port(addr: str | None) -> tuple[str | None, int | None]:
@@ -92,7 +92,7 @@ def fetch_stakes(clients: list[RpcClient], preferred: str | None = None) -> dict
         lists = [x for x in (r.result.get("current"), r.result.get("delinquent")) if isinstance(x, list)]
         for v in [v for votes in lists for v in votes]:
             who, lamports = (v.get("nodePubkey"), v.get("activatedStake")) if isinstance(v, dict) else (None, None)
-            if isinstance(who, str) and isinstance(lamports, int) and lamports > 0:
+            if isinstance(who, str) and uint(lamports):
                 stakes[who] = stakes.get(who, 0.0) + lamports / 1e9
         return stakes
     return None

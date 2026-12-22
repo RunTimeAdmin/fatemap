@@ -6,6 +6,7 @@ import random
 
 ALPHA = 0.01  # accept a 1% chance of calling plain sampling luck a difference
 _MAX_WORK = 4_000_000
+_MAX_HAND = 2_500  # answers per side that the test deals out
 
 
 def distance(a: dict[str, int], b: dict[str, int]) -> float:
@@ -16,6 +17,15 @@ def distance(a: dict[str, int], b: dict[str, int]) -> float:
     return sum(abs(a.get(k, 0) / na - b.get(k, 0) / nb) for k in set(a) | set(b)) / 2
 
 
+def _cap(hand: dict[str, int]) -> dict[str, int]:
+    """Shrink a very large set in proportion. Fewer answers prove less, so this can hide a tiny change, never invent one.
+
+    Without it the cost follows a number in the snapshot file: two million answers take over ten minutes.
+    """
+    n = sum(hand.values())
+    return hand if n <= _MAX_HAND else {k: v * _MAX_HAND // n for k, v in hand.items()}
+
+
 def p_value(a: dict[str, int], b: dict[str, int], seed: int = 0) -> float:
     """Chance that one unchanged pool would give two sets of answers at least this different.
 
@@ -23,6 +33,7 @@ def p_value(a: dict[str, int], b: dict[str, int], seed: int = 0) -> float:
     often the two hands differ as much as the real ones do. No assumption about the pool's shape.
     The seed is fixed, so the same two snapshots always give the same result.
     """
+    a, b = _cap(a), _cap(b)
     na, nb = sum(a.values()), sum(b.values())
     if not na or not nb:
         return 1.0

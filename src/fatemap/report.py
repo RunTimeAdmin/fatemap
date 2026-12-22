@@ -27,7 +27,7 @@ def shareable(snapshot: dict[str, Any], show_hosts: bool) -> dict[str, Any]:
     Secrets are scrubbed separately by the Redactor.
     """
     # Cleaned again here: a snapshot can be old, or come from someone else.
-    s = map_strings(copy.deepcopy(snapshot), one_line)
+    s = map_strings(copy.deepcopy(snapshot), one_line, keys=True)
     if show_hosts:
         return s
     names = [ep["name"].lower() for ep in s.get("endpoints", [])]
@@ -132,6 +132,7 @@ def iter_endpoint_rows(ep: dict, show_hosts: bool, repeat_labels: bool, code: bo
 def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None = None, show_hosts: bool = False) -> None:
     console = console or Console()
     s = redactor.deep(shareable(snapshot, show_hosts))
+    redactor.check(s)
     table = Table(title="FateMap", show_lines=False)
     table.add_column("Endpoint")
     if show_hosts:
@@ -148,7 +149,7 @@ def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None 
     console.print()
     console.print("[bold]FINDINGS[/bold]")
     for f in _sorted_findings(s):
-        console.print(f"  [{LEVEL_STYLE.get(f['level'], '')}]\\[{f['level']}][/] {escape(f['detail'])}", highlight=False)
+        console.print(f"  [{LEVEL_STYLE.get(f['level'], 'default')}]{escape('[' + f['level'] + ']')}[/] {escape(f['detail'])}", highlight=False)
     console.print()
     console.print("[bold]IN PLAIN ENGLISH[/bold]")
     for line in s.get("summary", []):
@@ -156,29 +157,32 @@ def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None 
     console.print()
     sc = s["score"]
     head, why = _score_line(sc)
-    console.print(f"[bold]{head}[/bold]  ({why})", highlight=False)
+    console.print(f"[bold]{escape(head)}[/bold]  ({escape(why)})", highlight=False)
     for dd in sc["deductions"]:
         console.print(f"  -{dd['points']:g}  {dd['reason']}", highlight=False, markup=False)
     if (s.get("settings") or {}).get("geo", "off") == "off":
         console.print("City lookup was off, so shared-metro checks were skipped (use --geo to enable).", style="dim")
     rb = s.get("request_budget") or {}
     console.print(f"\nRequests sent: {rb.get('rpc_requests', 0)} JSON-RPC, {rb.get('ip_lookups', 0)} IP lookups "
-                  f"(no URLs or keys).", style="dim")
+                  f"(no URLs or keys).", style="dim", markup=False)
 
 
 def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False) -> str:
     s = redactor.deep(shareable(snapshot, show_hosts))
-    esc = md_escape  # everything that can hold a vendor's or a user's text goes through this
+
+    def esc(value: Any) -> str:  # every value goes through this: a snapshot may come from someone else
+        return md_escape(str(value))
+
     out = ["# FateMap report", ""]
-    out.append(f"Probed {s.get('started_at')} from {esc(s.get('probe_location') or '') or 'one location (unlabelled)'}. "
-               f"{s['settings']['samples']} identity samples per endpoint"
-               + (f", up to {s['settings']['cross_check']} cross-check rounds." if s["settings"].get("cross_check") else "."))
+    out.append(f"Probed {esc(s.get('started_at'))} from {esc(s.get('probe_location') or '') or 'one location (unlabelled)'}. "
+               f"{esc(s['settings']['samples'])} identity samples per endpoint"
+               + (f", up to {esc(s['settings']['cross_check'])} cross-check rounds." if s["settings"].get("cross_check") else "."))
     out.append("")
     sc = s["score"]
     title, why = _score_line(sc)
-    out += [f"**{title}** ({why})", ""]
+    out += [f"**{esc(title)}** ({esc(why)})", ""]
     for dd in sc["deductions"]:
-        out.append(f"- −{dd['points']:g}: {dd['reason']}")
+        out.append(f"- −{dd['points']:g}: {esc(dd['reason'])}")
     out += ["", "## In plain English", ""]
     out += [f"- {esc(line)}" for line in s.get("summary", [])]
     out += ["", "## Endpoints", ""]
@@ -190,11 +194,11 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
             out.append("| " + " | ".join(esc(c).replace("|", "\\|") for c in row).replace("\n", " ") + " |")
     out += ["", "## Findings", ""]
     for f in _sorted_findings(s):
-        out.append(f"- **[{f['level']}]** {esc(f['detail'])}")
+        out.append(f"- **[{esc(f['level'])}]** {esc(f['detail'])}")
     if s.get("failover"):
         out += ["", "## Failover exposure", "", f"Primary: {esc(s['failover']['primary'])}", ""]
         for b in s["failover"]["backups"]:
-            b = map_strings(b, esc) | {"asn_via": {esc(n): h for n, h in (b.get("asn_via") or {}).items()}}
+            b = map_strings(b, esc) | {"asn_via": {esc(n): esc(h) for n, h in (b.get("asn_via") or {}).items()}}
             if not b.get("checked", True):
                 out.append(f"- {b['name']}: not checked, because it or the primary answered nothing ({b['status']}).")
                 continue

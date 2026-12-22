@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
+import tempfile
 import time
 import traceback
 from datetime import UTC, datetime
@@ -24,6 +26,7 @@ from .report import render_html, render_json, render_markdown, render_terminal, 
 from .snapshot import diff as snap_diff
 from .snapshot import load as snap_load
 from .snapshot import save as snap_save
+from .snapshot import write_private
 
 
 def _stdout_utf8() -> None:
@@ -154,14 +157,19 @@ def cmd_report(args: argparse.Namespace, console: Console) -> int:
     path = _latest_snapshot() if args.snapshot == "latest" else args.snapshot
     snap = snap_load(path)
     secrets: list[str] = []
+    private_headers: list[str] = []
     if args.config:
         cfg = load_config(args.config)
         _warn(cfg.warnings)
-        secrets = cfg.secrets
-    red = Redactor(secrets)
+        secrets, private_headers = cfg.secrets, cfg.defaults.redact_headers
+    red = Redactor(secrets, private_headers)
+    snap = red.hide_header_clues(snap)
     text = {"md": render_markdown, "html": render_html, "json": render_json}[args.format](snap, red, args.show_hosts)
     if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
+        if args.show_hosts:
+            write_private(args.out, text)
+        else:  # made to be shared
+            Path(args.out).write_text(text, encoding="utf-8")
         console.print(f"Report on {Path(path).name} written to {args.out}", style="dim")
     else:
         _stdout_utf8()
@@ -262,10 +270,15 @@ def _watch_once(cfg: Config, last: Path, console: Console) -> tuple[bool, bool]:
         else:
             console.print(f"{stamp} no drift (score {score_value(snap['score']['value'])})")
         _print_drift(d, console)
-    # Written aside, then swapped in, so stopping mid-write can't leave half a file.
-    tmp = last.with_suffix(".tmp")
-    snap_save(snap, tmp, red)
-    tmp.replace(last)
+    # Written aside, then swapped in, so stopping mid-write can't leave half a file. The name is
+    # unique, so two watches sharing a folder can't write into each other's file.
+    fd, tmp = tempfile.mkstemp(prefix="last-", suffix=".tmp", dir=last.parent)
+    os.close(fd)
+    try:
+        snap_save(snap, tmp, red)
+        Path(tmp).replace(last)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
     return failed or (had_last and not old), drifted
 
 
