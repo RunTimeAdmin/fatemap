@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -19,6 +18,7 @@ from typing import Any
 import httpx
 
 from .config import Endpoint
+from .redact import map_strings, one_line
 
 ALLOWED_METHODS = {
     "getIdentity",
@@ -28,9 +28,6 @@ ALLOWED_METHODS = {
     "getVoteAccounts",
     "minimumLedgerSlot",
 }
-
-# Provider text goes to terminals and reports: no escape sequences, no line breaks.
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 
 RETRY_STATUSES = {429, 502, 503, 504}
 
@@ -131,7 +128,7 @@ class RpcClient:
         return last
 
     def _clean(self, text: str) -> str:
-        return _CONTROL_RE.sub(" ", self.scrub(text))
+        return one_line(self.scrub(text))
 
 
 def _retry_after(value: str | None) -> float | None:
@@ -166,7 +163,7 @@ def _parse(resp: httpx.Response, latency: float, headers: dict[str, str], attemp
             attempts=attempt,
         )
     if batch and isinstance(body, list) and resp.status_code == 200:
-        return RpcResult(ok=True, result=body, http_status=200, latency_ms=latency, headers=headers, attempts=attempt)
+        return RpcResult(ok=True, result=map_strings(body, clean), http_status=200, latency_ms=latency, headers=headers, attempts=attempt)
     if batch or resp.status_code != 200 or not isinstance(body, dict) or "result" not in body:
         return RpcResult(
             ok=False,
@@ -178,7 +175,7 @@ def _parse(resp: httpx.Response, latency: float, headers: dict[str, str], attemp
         )
     return RpcResult(
         ok=True,
-        result=body["result"],
+        result=map_strings(body["result"], clean),
         http_status=resp.status_code,
         latency_ms=latency,
         headers=headers,

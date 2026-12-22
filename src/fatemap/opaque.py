@@ -40,7 +40,9 @@ def sample_versions(
             if r.http_status in (401, 403, 429) or r.error_code == -32601:
                 break
             continue
-        counts[(r.result.get("solana-core"), r.result.get("feature-set"))] += 1
+        core, fs = r.result.get("solana-core"), r.result.get("feature-set")
+        # Real versions are short, like "4.5.1". Whatever else a provider sends is cut down before it's quoted.
+        counts[(core[:40] if isinstance(core, str) else None, fs if isinstance(fs, int) else None)] += 1
     return [
         {"solana-core": core, "feature-set": fs, "count": n}
         for (core, fs), n in counts.most_common()

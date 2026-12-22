@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass, field
+from typing import Any
 
 from .rpc import RpcClient
 
@@ -14,11 +16,20 @@ def split_host_port(addr: str | None) -> tuple[str | None, int | None]:
     if addr.startswith("["):
         host, _, rest = addr[1:].partition("]")
         port = rest.lstrip(":")
-        return host, int(port) if port.isdigit() else None
+        return host, int(port) if port.isdecimal() else None
     if addr.count(":") == 1:
         host, port = addr.split(":")
-        return host, int(port) if port.isdigit() else None
+        return host, int(port) if port.isdecimal() else None
     return addr, None  # bare IPv6 or bare IPv4
+
+
+def _ip(addr: Any) -> str | None:
+    """The IP in an advertised address. Anything that isn't one is dropped: it's the provider's text, not a fact."""
+    host = split_host_port(addr)[0] if isinstance(addr, str) else None
+    try:
+        return str(ipaddress.ip_address(host)) if host else None
+    except ValueError:
+        return None
 
 
 @dataclass
@@ -39,14 +50,12 @@ class ClusterIndex:
         node = self.nodes.get(identity)
         if node is None:
             return None
-        gossip_ip, _ = split_host_port(node.get("gossip"))
-        rpc_ip, _ = split_host_port(node.get("rpc"))
         return {
             "in_cluster": True,
             "gossip": node.get("gossip"),
-            "gossip_ip": gossip_ip,
+            "gossip_ip": _ip(node.get("gossip")),
             "rpc": node.get("rpc"),
-            "rpc_ip": rpc_ip,
+            "rpc_ip": _ip(node.get("rpc")),
             "tpu": node.get("tpu"),
             "version": node.get("version"),
             "featureSet": node.get("featureSet"),
@@ -80,7 +89,8 @@ def fetch_stakes(clients: list[RpcClient], preferred: str | None = None) -> dict
         if not r.ok or not isinstance(r.result, dict):
             continue
         stakes: dict[str, float] = {}
-        for v in [*(r.result.get("current") or []), *(r.result.get("delinquent") or [])]:
+        lists = [x for x in (r.result.get("current"), r.result.get("delinquent")) if isinstance(x, list)]
+        for v in [v for votes in lists for v in votes]:
             who, lamports = (v.get("nodePubkey"), v.get("activatedStake")) if isinstance(v, dict) else (None, None)
             if isinstance(who, str) and isinstance(lamports, int) and lamports > 0:
                 stakes[who] = stakes.get(who, 0.0) + lamports / 1e9

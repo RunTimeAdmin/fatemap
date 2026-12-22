@@ -14,6 +14,8 @@ from typing import Any
 
 import httpx
 
+from .redact import map_strings, one_line
+
 DOH_PROVIDERS = [
     ("cloudflare", "https://cloudflare-dns.com/dns-query"),
     ("google", "https://dns.google/resolve"),
@@ -50,9 +52,12 @@ def doh_query(http: httpx.Client, name: str, rtype: str, timeout_s: float = 8.0)
             body = resp.json()
         except (httpx.HTTPError, ValueError):
             continue
-        if body.get("Status") not in (0, 3):  # NOERROR or NXDOMAIN
+        if not isinstance(body, dict) or body.get("Status") not in (0, 3):  # NOERROR or NXDOMAIN
             continue
-        return body.get("Answer") or []
+        answers = body.get("Answer") or []
+        if not isinstance(answers, list) or not all(isinstance(a, dict) for a in answers):
+            continue  # not a DNS answer; try the next provider
+        return map_strings(answers, one_line)
     return None
 
 

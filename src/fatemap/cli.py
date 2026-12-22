@@ -15,7 +15,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from . import __version__
-from .config import ConfigError, load_config, resolve_geo
+from .config import Config, ConfigError, load_config, resolve_geo
 from .exitcodes import ExitCode
 from .graph import exit_code
 from .probe import run_probe
@@ -94,8 +94,15 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _warn_if_unredacted(cfg: Config) -> None:
+    if not cfg.defaults.redact:
+        Console(stderr=True).print("[bold red]warning:[/] defaults.redact is false: keys can end up in snapshots and on "
+                                   "screen, and the check that refuses to write them is off.", highlight=False)
+
+
 def cmd_probe(args: argparse.Namespace, console: Console) -> int:
     cfg = load_config(args.config)
+    _warn_if_unredacted(cfg)
     if args.samples is not None:
         cfg.defaults.samples = args.samples
     if args.interval_ms is not None:
@@ -176,6 +183,8 @@ def cmd_watch(args: argparse.Namespace, console: Console) -> int:
     drifted = False
     while True:
         cfg = load_config(args.config)
+        if not runs:
+            _warn_if_unredacted(cfg)
         red = Redactor(cfg.secrets, cfg.defaults.redact_headers, enabled=cfg.defaults.redact)
         # Compare what gets saved, so masking alone never looks like drift.
         snap = json.loads(red.dumps(run_probe(cfg)))

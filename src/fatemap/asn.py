@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from .dnsinfo import doh_query
+from .redact import map_strings, one_line
 
 RIPE = "https://stat.ripe.net/data"
 IPAPI = "http://ip-api.com/json"  # free tier is HTTP only and non-commercial
@@ -37,16 +38,20 @@ def _txt(answers: list[dict] | None) -> list[str]:
     return out
 
 
+def _str(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
 def _prefix_len(fields: list[str]) -> int:
     length = fields[1].rpartition("/")[2] if len(fields) > 1 else ""
-    return int(length) if length.isdigit() else -1
+    return int(length) if length.isdecimal() else -1
 
 
 def _parse_ipapi_as(value: str | None) -> int | None:
     if not value or not value.upper().startswith("AS"):
         return None
     num = value[2:].split(" ", 1)[0]
-    return int(num) if num.isdigit() else None
+    return int(num) if num.isdecimal() else None
 
 
 class GeoFile:
@@ -92,7 +97,16 @@ class AsnResolver:
         self.lookups_sent += 1
         resp = self.http.get(url, params=params, timeout=self.timeout_s)
         resp.raise_for_status()
-        return resp.json()
+        body = resp.json()
+        if not isinstance(body, dict):
+            raise ValueError("lookup source didn't return a JSON object")
+        return map_strings(body, one_line)
+
+    def _ripe(self, call: str, resource: str) -> dict[str, Any]:
+        data = self._get_json(f"{RIPE}/{call}/data.json", {"resource": resource}).get("data") or {}
+        if not isinstance(data, dict):
+            raise ValueError("RIPEstat data isn't a JSON object")
+        return data
 
     def _err(self, source: str) -> None:
         self.source_errors[source] = self.source_errors.get(source, 0) + 1
@@ -101,20 +115,21 @@ class AsnResolver:
 
     def _ripestat(self, ip: str) -> dict[str, Any] | None:
         try:
-            body = self._get_json(f"{RIPE}/network-info/data.json", {"resource": ip})
-            data = body.get("data") or {}
-            asns = [int(a) for a in data.get("asns") or []]
+            data = self._ripe("network-info", ip)
+            asns = data.get("asns") or []
+            if not isinstance(asns, list):
+                raise ValueError("RIPEstat asns isn't a list")
+            asns = [int(a) for a in asns]
             if not asns:
                 return None
-            return {"asn": asns[0], "origins": asns, "prefix": data.get("prefix")}
+            return {"asn": asns[0], "origins": asns, "prefix": _str(data.get("prefix"))}
         except (httpx.HTTPError, ValueError, TypeError):
             self._err("ripestat")
             return None
 
     def _ripestat_name(self, asn: int) -> str | None:
         try:
-            body = self._get_json(f"{RIPE}/as-overview/data.json", {"resource": f"AS{asn}"})
-            return (body.get("data") or {}).get("holder")
+            return _str(self._ripe("as-overview", f"AS{asn}").get("holder"))
         except (httpx.HTTPError, ValueError, TypeError):
             self._err("ripestat")
             return None
@@ -158,11 +173,11 @@ class AsnResolver:
             self._err("ipapi")
             return None
         return {
-            "asn": _parse_ipapi_as(body.get("as")),
-            "org": body.get("org") or body.get("isp"),
-            "country": body.get("countryCode"),
-            "region": body.get("regionName"),
-            "city": body.get("city"),
+            "asn": _parse_ipapi_as(_str(body.get("as"))),
+            "org": _str(body.get("org")) or _str(body.get("isp")),
+            "country": _str(body.get("countryCode")),
+            "region": _str(body.get("regionName")),
+            "city": _str(body.get("city")),
             "hosting": body.get("hosting"),
         }
 

@@ -128,9 +128,10 @@ That has a cost: small samples can't see small changes. In simulation, 20 sample
 - **Self-hosted only.** Your endpoint list never leaves your machine.
 - **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`, `getVoteAccounts`, `minimumLedgerSlot`. No transactions, no wallets, no keys asked for.
 - **Third parties see IP addresses and hostnames, never URLs or keys.** RIPEstat, Team Cymru (over DNS-over-HTTPS) and Cloudflare/Google DoH receive the IPs and hostnames being looked up. Set `dns: system` to keep hostnames on your own resolver. ip-api is contacted only if you opt in with `--geo ipapi`.
-- **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value of 4 characters or more pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output.
+- **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value of 4 characters or more pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output. Setting `redact: false` turns off both the masking and that check for `probe` and `watch`, and the tool warns you when it does.
 - Shareable reports show endpoint **names**, not hosts, unless you pass `--show-hosts`. Vendor IP addresses (front-door DNS answers, backend gossip IPs) stay in, because they are the evidence.
 - Polite by default: 20 samples and up to 8 cross-check rounds (3 calls each), 600 ms apart, 15 s timeout, backoff on 429, stop after 3 failures (2 for the cross-check). About 50 calls per endpoint. Set `cross_check: 0` to skip the cross-check. The request count is printed.
+- Provider text is treated as untrusted. Line breaks and terminal codes are stripped, and Markdown links, images and HTML are escaped, so a vendor's reply can't forge a finding or load an image in your report. A bare web address in an error message stays visible, and some viewers make it clickable.
 
 ## What it can't see
 

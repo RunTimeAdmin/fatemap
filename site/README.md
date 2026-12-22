@@ -19,7 +19,7 @@ npx esbuild entry.js --bundle --minify --format=esm --legal-comments=inline --ou
 
 **Hosting:** Hostinger (shared hosting, `domains/fatemap.dev/public_html`), DNS on Hostinger, SSL and HTTPS redirect on, Hostinger CDN on. Deployed 2026-12-21 by uploading `index.html`, `og.png` and `.htaccess` (sets `DirectoryIndex index.html` so the old `default.php` placeholder never wins). To update, re-upload the changed files (keep the `vendor/` folder) and clear the Hostinger cache.
 
-The GitHub links point at `RunTimeAdmin/fatemap`, which is private for now. They 404 for visitors until the repo is public.
+The GitHub links point at `RunTimeAdmin/fatemap`, which is public.
 
 ## Repo settings (paste into GitHub)
 
