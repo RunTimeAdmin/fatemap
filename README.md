@@ -8,15 +8,25 @@ You pay three RPC vendors and call it redundancy. But which machine actually ans
 
 On August 12, 2026, a routing failure at one hosting network (TeraSwitch, AS20326) took 28.83% of staked SOL offline for about 33 minutes. If your RPC providers all lean on one network like that, you want to know before the next one.
 
-![How FateMap works: three vendors traced through front doors, node identities and gossip addresses to two hosting networks. The primary and Backup 1 share a node and a network, so they fail together.](site/how-it-works.svg)
+![How FateMap works: three vendors traced through front doors, node identities and gossip addresses to two hosting networks. The primary and Backup 1 share a node and a network, so they fail together.](https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/site/how-it-works.svg)
 
 *Invented example. [fatemap.dev](https://fatemap.dev/#how) has a 3D version you can turn and break.*
 
 ## Install
 
+Needs Python 3.11 or newer.
+
 ```bash
+pipx install fatemap        # keeps it in its own environment; or, inside a venv: pip install fatemap
+fatemap --version
+```
+
+From source, or with Docker:
+
+```bash
+git clone https://github.com/RunTimeAdmin/fatemap && cd fatemap
 python3 -m venv .venv && . .venv/bin/activate    # Windows: py -m venv .venv; .venv\Scripts\activate
-pip install .                                    # Python 3.11+
+pip install .
 # or Docker. --user lets it write the snapshot; pass each key variable with -e.
 docker build -t fatemap .
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -e HELIUS_URL fatemap probe --config endpoints.yaml
@@ -24,10 +34,12 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -e HELIUS_URL fatemap
 
 ## Use
 
-Running it for a trading desk or validator team? Start with the one-page [desk runbook](docs/desk-runbook.md).
+Running it for a trading desk or validator team? Start with the one-page [desk runbook](https://github.com/RunTimeAdmin/fatemap/blob/main/docs/desk-runbook.md).
 
 ```bash
-cp endpoints.example.yaml endpoints.yaml     # put keys in env vars, not in the file
+# get the example config (Windows PowerShell: type curl.exe instead of curl)
+curl -o endpoints.yaml https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/endpoints.example.yaml
+# edit endpoints.yaml: list your endpoints, and put keys in env vars, not in the file
 fatemap probe --config endpoints.yaml --samples 20
 fatemap report --out report.md               # uses the newest snapshot in this folder; or --snapshot FILE
 fatemap diff old.json new.json
@@ -41,7 +53,7 @@ fatemap watch --config endpoints.yaml --every 6h   # prints drift to the termina
 - `--geo path/to/geo.csv` (or `defaults.geo: path`): a local file, rows of `network,city,country`, e.g. `208.91.111.0/24,Pittsburgh,US`. Nothing leaves your machine. Longest prefix wins.
 - `--geo ipapi`: uses ip-api.com. Its free tier is **non-commercial only**, plain HTTP (the IPs go out unencrypted) and limited to 45 requests a minute. Fine for a personal check; don't use it for commercial work without a paid ip-api plan.
 
-Example output, trimmed from a live run against three free public endpoints on Dec 21, 2026 ([full report](examples/sample-report-2026-12-21-2155Z.md)):
+Example output, trimmed from a live run against three free public endpoints on Dec 21, 2026 ([full report](https://github.com/RunTimeAdmin/fatemap/blob/main/examples/sample-report-2026-12-21-2155Z.md)):
 
 ```
 FINDINGS
@@ -106,7 +118,7 @@ Start at 100 and subtract:
 - **10** for depending on a network with a past incident (`src/fatemap/data/incidents.yaml`). An endpoint that answered nothing still gets the finding, but costs none of these points;
 - up to **15** for what we couldn't see (average hidden share of samples). An endpoint that names one fixed validator every time counts as hidden.
 
-Floor at 0. **There is no score unless at least two endpoints answered**: redundancy needs two of something, and an earlier version gave a lone endpoint 100. The deductions are printed next to the score. Weights are untested guesses until real teams use it. See [REVIEW.md](REVIEW.md) for why these differ slightly from the original build plan.
+Floor at 0. **There is no score unless at least two endpoints answered**: redundancy needs two of something, and an earlier version gave a lone endpoint 100. The deductions are printed next to the score. Weights are untested guesses until real teams use it. See [REVIEW.md](https://github.com/RunTimeAdmin/fatemap/blob/main/REVIEW.md) for why these differ slightly from the original build plan.
 
 ## Exit codes (for CI)
 
@@ -161,4 +173,4 @@ FATEMAP_LIVE=1 pytest -m live   # hits real public endpoints
 
 ## License
 
-The CLI is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
+The CLI is licensed under the [Apache License 2.0](https://github.com/RunTimeAdmin/fatemap/blob/main/LICENSE). See [NOTICE](https://github.com/RunTimeAdmin/fatemap/blob/main/NOTICE).

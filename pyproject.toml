@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fatemap"
-version = "0.1.0"
+dynamic = ["version"]   # read from src/fatemap/__init__.py
 description = "Find which of your 'independent' Solana RPC providers would fail together."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -42,6 +42,9 @@ Issues = "https://github.com/RunTimeAdmin/fatemap/issues"
 
 [project.scripts]
 fatemap = "fatemap.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "fatemap.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
