@@ -78,6 +78,18 @@ def test_incident_network():
     assert any(f["type"] == "incident_network" for f in res["findings"])
 
 
+def test_refused_endpoint_gets_the_incident_finding_but_no_points():
+    good = [ep("a", [("A", 1.0, 1, None, True)], [1]), ep("b", [("B", 1.0, 2, None, True)], [2])]
+    refused = ep("refused", [], [20326], status="unknown")
+    res = analyze([*good, refused], INC)
+    assert [f["endpoints"] for f in res["findings"] if f["type"] == "incident_network"] == [["refused"]]
+    assert deductions(res) == {"could not see behind 33% of samples": 5}
+    # A working endpoint on the same network still costs the points, whichever comes first.
+    good[0] = ep("a", [("A", 1.0, 20326, None, True)], [1])
+    for eps in ([*good, refused], [refused, *good]):
+        assert deductions(analyze(eps, INC))["dependency on a network with a known past incident"] == 10
+
+
 def test_unknown_coverage_and_floor():
     eps = [ep("a", [("H", 1.0, None, None, False)]), ep("b", [("I", 1.0, None, None, False)])]
     assert deductions(analyze(eps, {}))["could not see behind 100% of samples"] == 15

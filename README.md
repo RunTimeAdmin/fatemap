@@ -103,7 +103,7 @@ Start at 100 and subtract:
 - up to **40** for a shared backend node, scaled by overlap (sum of the smaller share for each shared node, using whichever way of asking overlaps most);
 - up to **25** for a shared network (ASN) through *different* nodes or through front doors (CDN or gateway), scaled by overlap the same way. A front door carries every request, so it counts as 100%;
 - **10** for backends in one metro but different networks (approximate; only when a city lookup is on);
-- **10** for depending on a network with a past incident (`src/fatemap/data/incidents.yaml`);
+- **10** for depending on a network with a past incident (`src/fatemap/data/incidents.yaml`). An endpoint that answered nothing still gets the finding, but costs none of these points;
 - up to **15** for what we couldn't see (average hidden share of samples).
 
 Floor at 0. **There is no score unless at least two endpoints answered**: redundancy needs two of something, and an earlier version gave a lone endpoint 100. The deductions are printed next to the score. Weights are untested guesses until real teams use it. See [REVIEW.md](REVIEW.md) for why these differ slightly from the original build plan.

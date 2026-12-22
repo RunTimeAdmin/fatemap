@@ -17,7 +17,7 @@ The doc's list includes AS16509 and AS15169. Plenty of RPC origins run on EC2 an
 A shared node implies a shared ASN and a shared metro. Under the doc's rules, two endpoints on one node lose 40 + 25 + 10. Now the ASN deduction fires only for *different* nodes (or front doors) in one network, and the metro deduction only for pairs not already sharing an ASN.
 
 **5. Refused endpoints were being counted as shared fate.**
-dRPC refused every request but sits behind Cloudflare, so it "shared" Cloudflare with PublicNode and cost 25 points. A vendor that doesn't answer isn't part of your live redundancy. Shared-network checks now use only endpoints that answered. Refused ones still cost points under "unknown coverage."
+dRPC refused every request but sits behind Cloudflare, so it "shared" Cloudflare with PublicNode and cost 25 points. A vendor that doesn't answer isn't part of your live redundancy. Shared-network checks now use only endpoints that answered. Refused ones still cost points under "unknown coverage." Since Dec 22 the known-incident penalty follows the same rule: a refused endpoint whose front door is on an incident network still gets the finding, but not the 10 points.
 
 **6. Unknown coverage is weighted by traffic share.**
 The doc subtracts by count of OPAQUE/UNKNOWN endpoints. Pocket is 80% visible and 20% hidden, which a yes/no count can't express. v0.1 averages the hidden share across endpoints.
