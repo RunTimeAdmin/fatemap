@@ -127,11 +127,10 @@ Redundancy score: <span class="warn">70 / 100</span>  <span class="c">(v0.1 heur
       </table>
       <p class="muted small">Exit codes are CI-friendly: 0 no shared node, 1 shared node found, 2 couldn't run, 3 partial. Set <code>fail_on: shared_asn</code> to fail on shared networks too.</p>
 <pre class="term"><span class="c"># install</span>
-git clone https://github.com/RunTimeAdmin/fatemap &amp;&amp; cd fatemap
-pip install .
+pipx install fatemap     <span class="c"># or, inside a venv: pip install fatemap</span>
 
 <span class="c"># list your endpoints; keys stay in env vars, not the file</span>
-cp endpoints.example.yaml endpoints.yaml
+curl -o endpoints.yaml https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/endpoints.example.yaml
 fatemap probe --config endpoints.yaml --samples 20
 fatemap report --out report.md</pre>
     </section>
