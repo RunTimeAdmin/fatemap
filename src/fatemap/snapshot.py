@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 from .graph import cross_nodes, visibility
-from .redact import Redactor
+from .redact import Redactor, map_strings, one_line
 from .stats import ALPHA, distance, p_value
 
 SCHEMA = "fatemap.snapshot.v1"
@@ -19,19 +20,40 @@ SHARE_DRIFT = 0.10
 
 
 def save(snapshot: dict[str, Any], path: str | Path, redactor: Redactor) -> None:
-    Path(path).write_text(redactor.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+    write_private(path, redactor.dumps(snapshot, indent=2) + "\n")
+
+
+def write_private(path: str | Path, text: str) -> None:
+    """Write a file that holds hostnames. A new one is readable by its owner only (Windows ignores the mode)."""
+    with open(path, "w", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as fh:
+        fh.write(text)
 
 
 _REQUIRED = {"schema": str, "settings": dict, "endpoints": list, "findings": list, "score": dict}
-_REQUIRED_ENDPOINT = {"name": str, "status": str, "identities": list, "samples": int}
+_REQUIRED_ENDPOINT = {"name": str, "status": str, "identities": list}
+MAX_COUNT = 1_000_000_000
+
+
+def _count(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX_COUNT
+
+
+def _bad_nodes(nodes: Any) -> list[int]:
+    """Positions of entries in a node list that can't be right. diff does arithmetic on these."""
+    return [j for j, i in enumerate(nodes if isinstance(nodes, list) else [])
+            if not (isinstance(i, dict) and isinstance(i.get("identity"), str) and _count(i.get("count"))
+                    and isinstance(i.get("share"), (int, float)) and 0 <= i["share"] <= 1.000001)]
 
 
 def load(path: str | Path) -> dict[str, Any]:
     """Load a snapshot. A malformed file raises ValueError (exit 2), not a KeyError deep in a renderer."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        # It may come from someone else, so it gets the same cleaning as a provider's reply.
+        data = map_strings(json.loads(Path(path).read_text(encoding="utf-8")), one_line, keys=True)
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path}: not valid JSON ({exc.msg})") from exc
+    except RecursionError:
+        raise ValueError(f"{path}: JSON is nested too deeply") from None
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise ValueError(f"{path}: not an {SCHEMA} file")
     problems = [f"{k} (expected {t.__name__})" for k, t in _REQUIRED.items() if not isinstance(data.get(k), t)]
@@ -40,10 +62,14 @@ def load(path: str | Path) -> dict[str, Any]:
             problems.append(f"endpoints[{i}] is not an object")
             continue
         problems += [f"endpoints[{i}].{k}" for k, t in _REQUIRED_ENDPOINT.items() if not isinstance(ep.get(k), t)]
-        for j, ident in enumerate(ep["identities"] if isinstance(ep.get("identities"), list) else []):
-            if not (isinstance(ident, dict) and isinstance(ident.get("identity"), str) and isinstance(ident.get("count"), int)
-                    and isinstance(ident.get("share"), (int, float))):
-                problems.append(f"endpoints[{i}].identities[{j}]")
+        if not _count(ep.get("samples")):
+            problems.append(f"endpoints[{i}].samples")
+        problems += [f"endpoints[{i}].identities[{j}]" for j in _bad_nodes(ep.get("identities"))]
+        cross = ep.get("cross_check")
+        if cross is not None and not (isinstance(cross, dict) and isinstance(cross.get("nodes", []), list)):
+            problems.append(f"endpoints[{i}].cross_check")
+        elif cross:
+            problems += [f"endpoints[{i}].cross_check.nodes[{j}]" for j in _bad_nodes(cross.get("nodes"))]
     for i, f in enumerate(data["findings"] if isinstance(data.get("findings"), list) else []):
         if not (isinstance(f, dict) and all(isinstance(f.get(k), str) for k in ("level", "type", "detail"))):
             problems.append(f"findings[{i}]")

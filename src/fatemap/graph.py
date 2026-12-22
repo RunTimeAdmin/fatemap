@@ -54,6 +54,16 @@ def is_validator(ident: dict) -> bool:
     return bool(ident.get("validator_stake_sol"))
 
 
+def is_located(ident: dict) -> bool:
+    """We know which network this node is in, and have reason to think it's the node that answers.
+
+    A fixed validator name tells us where the validator is, not what serves the calls. The exception is
+    CONFIRMED: the endpoint's own DNS address is that validator's address, so the calls do arrive there.
+    """
+    known = bool((ident.get("backend") or {}).get("asn"))
+    return known and (not is_validator(ident) or ident.get("location_label") == "CONFIRMED")
+
+
 def _views(ep: dict) -> list[dict[str, float]]:
     """Who answers, by how we asked: plain getIdentity first, then batched."""
     return [v for v in ({i["identity"]: i["share"] for i in ep.get("identities", [])},
@@ -63,14 +73,14 @@ def _views(ep: dict) -> list[dict[str, float]]:
 def visible_share(ep: dict) -> float:
     if ep.get("status") != "ok":
         return 0.0
-    return sum(i["share"] for i in ep.get("identities", []) if (i.get("backend") or {}).get("asn"))
+    return sum(i["share"] for i in ep.get("identities", []) if is_located(i))
 
 
 def visibility(ep: dict) -> str:
     if ep.get("status") != "ok":
         return "UNKNOWN"
     v = visible_share(ep)
-    cross = [bool((i.get("backend") or {}).get("asn")) for i in cross_nodes(ep)]
+    cross = [is_located(i) for i in cross_nodes(ep)]
     if v <= 0 and not any(cross):
         return "OPAQUE"
     if v < 0.999 or not all(cross):
@@ -605,7 +615,9 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
                          f"the network behind the {f['incident'].get('date')} incident.")
     unknown = [e["name"] for e in endpoints if visibility(e) == "UNKNOWN"]
     no_list = any(f["type"] == "no_node_list" for f in findings)
-    opaque = [] if no_list else [e["name"] for e in endpoints if visibility(e) == "OPAQUE"]
+    # A fixed validator name already has its own line above.
+    fixed = {f["endpoints"][0] for f in findings if f["type"] == "validator_identity"}
+    opaque = [] if no_list else [e["name"] for e in endpoints if visibility(e) == "OPAQUE" and e["name"] not in fixed]
     if unknown:
         lines.append(f"{len(unknown)} endpoint{'s' if len(unknown) > 1 else ''} could not be checked: {', '.join(unknown)}.")
     if no_list:

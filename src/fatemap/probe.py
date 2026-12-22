@@ -47,9 +47,9 @@ def run_probe(
     lookup_http = lookup_http or http
     started = now()
     budget = RequestBudget()
-    scrub = Redactor(cfg.secrets, enabled=d.redact).text
+    redactor = Redactor(cfg.secrets, d.redact_headers, enabled=d.redact)
     clients = {
-        ep.name: RpcClient(ep, http, timeout_s=d.timeout_s, sleep=sleep, budget=budget, scrub=scrub)
+        ep.name: RpcClient(ep, http, timeout_s=d.timeout_s, sleep=sleep, budget=budget, scrub=redactor.text)
         for ep in cfg.endpoints
     }
     cdn_data = load_cdn_data()
@@ -73,7 +73,7 @@ def run_probe(
                 "identities": res.identities,
                 "errors": res.errors,
                 "headers_seen": sorted(res.headers),
-                "clues": header_clues(res.headers),
+                "clues": header_clues(res.headers, redactor.sensitive_headers if d.redact else ()),
                 "versions": [],
                 "cross_check": check.result(res.identities) if check and res.status == "ok" else None,
                 "_headers": res.headers,

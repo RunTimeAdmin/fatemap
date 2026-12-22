@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 
 from .config import Endpoint
+from .fetch import LARGE, SMALL, BadReply, fetch
 from .redact import map_strings, one_line
 
 ALLOWED_METHODS = {
@@ -29,7 +30,14 @@ ALLOWED_METHODS = {
     "minimumLedgerSlot",
 }
 
+BIG_REPLIES = {"getClusterNodes", "getVoteAccounts"}
+
 RETRY_STATUSES = {429, 502, 503, 504}
+
+
+def uint(value: Any) -> int | None:
+    """value if it's a whole number a Solana node could send (u64), else None. JSON `true` is not 1."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**64 else None
 
 
 @dataclass
@@ -88,12 +96,13 @@ class RpcClient:
         self._id += len(methods)
         r = self._send([build_payload(m, None, first + n) for n, m in enumerate(methods)], len(methods))
         if r.ok:
-            by_id = {x["id"]: x.get("result") for x in r.result if isinstance(x, dict) and isinstance(x.get("id"), int)}
+            by_id = {x["id"]: x.get("result") for x in r.result if isinstance(x, dict) and uint(x.get("id"))}
             r.result = [by_id.get(first + n) for n in range(len(methods))]
         return r
 
     def _send(self, payload: Any, calls: int) -> RpcResult:
         last = RpcResult(ok=False, error_message="no attempt made")
+        limit = LARGE if isinstance(payload, dict) and payload["method"] in BIG_REPLIES else SMALL
         for attempt in range(1, self.max_attempts + 1):
             if self.budget:
                 self.budget.count(self.endpoint.name, calls)  # providers bill a batch per call
@@ -101,12 +110,17 @@ class RpcClient:
             self.http.cookies.clear()
             t0 = time.perf_counter()
             try:
-                resp = self.http.post(
+                resp = fetch(
+                    self.http, "POST",
                     self.endpoint.url,
                     json=payload,
                     headers={"content-type": "application/json", **self.endpoint.headers},
                     timeout=self.timeout_s,
+                    limit=limit,
                 )
+            except BadReply as exc:
+                return RpcResult(ok=False, error_message=str(exc),
+                                 latency_ms=(time.perf_counter() - t0) * 1000, attempts=attempt)
             except httpx.HTTPError as exc:
                 last = RpcResult(
                     ok=False,
@@ -144,8 +158,8 @@ def _retry_after(value: str | None) -> float | None:
 def _parse(resp: httpx.Response, latency: float, headers: dict[str, str], attempt: int,
            clean: Callable[[str], str] = lambda s: s, batch: bool = False) -> RpcResult:
     try:
-        body = resp.json()
-    except ValueError:
+        body = map_strings(resp.json(), clean)
+    except (ValueError, RecursionError):
         body = None
     if isinstance(body, dict) and "error" in body and body["error"]:
         err = body["error"]
@@ -156,14 +170,14 @@ def _parse(resp: httpx.Response, latency: float, headers: dict[str, str], attemp
         return RpcResult(
             ok=False,
             http_status=resp.status_code,
-            error_code=code if isinstance(code, int) else None,
+            error_code=code if isinstance(code, int) and not isinstance(code, bool) else None,
             error_message=clean(message)[:300],
             latency_ms=latency,
             headers=headers,
             attempts=attempt,
         )
     if batch and isinstance(body, list) and resp.status_code == 200:
-        return RpcResult(ok=True, result=map_strings(body, clean), http_status=200, latency_ms=latency, headers=headers, attempts=attempt)
+        return RpcResult(ok=True, result=body, http_status=200, latency_ms=latency, headers=headers, attempts=attempt)
     if batch or resp.status_code != 200 or not isinstance(body, dict) or "result" not in body:
         return RpcResult(
             ok=False,
@@ -175,7 +189,7 @@ def _parse(resp: httpx.Response, latency: float, headers: dict[str, str], attemp
         )
     return RpcResult(
         ok=True,
-        result=map_strings(body["result"], clean),
+        result=body["result"],
         http_status=resp.status_code,
         latency_ms=latency,
         headers=headers,

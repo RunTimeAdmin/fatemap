@@ -85,7 +85,7 @@ In between the `getIdentity` samples, FateMap asks two more questions:
 
 Nodes found only by the cross-check are located like any other. If two endpoints name the same one, that's a shared node, and it counts toward the score and the exit code. If two endpoints share an identity but the cross-check on one of them is answered by other nodes, the finding drops from CONFIRMED to INFERRED. It still costs points and still exits 1, because a node in common is worth a look. If two endpoints only share a fingerprint, that's an INFERRED hint and doesn't affect the score: two nodes built from one snapshot can match.
 
-**When the answer is a validator.** A provider can put a fixed name on every `getIdentity` answer. On Dec 21, 2026, a keyed Helius endpoint named Helius's own validator every time: `HEL1US…`, about 16 million SOL staked. Validators and RPC nodes are usually separate machines, so FateMap reads the staked validators from `getVoteAccounts` and flags an endpoint that names one of them on every answer. Its address is only a hint (INFERRED) about where your calls go. The front door's network doesn't rely on it.
+**When the answer is a validator.** A provider can put a fixed name on every `getIdentity` answer. On Dec 21, 2026, a keyed Helius endpoint named Helius's own validator every time: `HEL1US…`, about 16 million SOL staked. Validators and RPC nodes are usually separate machines, so FateMap reads the staked validators from `getVoteAccounts` and flags an endpoint that names one of them on every answer. Its address is only a hint (INFERRED) about where your calls go, so the endpoint counts as one we couldn't see behind: it costs points and exits 3, unless its DNS address is the validator's own. The front door's network doesn't rely on it.
 
 ## Labels
 
@@ -104,7 +104,7 @@ Start at 100 and subtract:
 - up to **25** for a shared network (ASN) through *different* nodes or through front doors (CDN or gateway), scaled by overlap the same way. A front door carries every request, so it counts as 100%;
 - **10** for backends in one metro but different networks (approximate; only when a city lookup is on);
 - **10** for depending on a network with a past incident (`src/fatemap/data/incidents.yaml`). An endpoint that answered nothing still gets the finding, but costs none of these points;
-- up to **15** for what we couldn't see (average hidden share of samples).
+- up to **15** for what we couldn't see (average hidden share of samples). An endpoint that names one fixed validator every time counts as hidden.
 
 Floor at 0. **There is no score unless at least two endpoints answered**: redundancy needs two of something, and an earlier version gave a lone endpoint 100. The deductions are printed next to the score. Weights are untested guesses until real teams use it. See [REVIEW.md](REVIEW.md) for why these differ slightly from the original build plan.
 
@@ -130,14 +130,18 @@ That has a cost: small samples can't see small changes. In simulation, 20 sample
 - **Self-hosted only.** Your endpoint list never leaves your machine.
 - **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`, `getVoteAccounts`, `minimumLedgerSlot`. No transactions, no wallets, no keys asked for.
 - **Third parties see IP addresses and hostnames, never URLs or keys.** RIPEstat, Team Cymru (over DNS-over-HTTPS) and Cloudflare/Google DoH receive the IPs and hostnames being looked up. Set `dns: system` to keep hostnames on your own resolver. ip-api is contacted only if you opt in with `--geo ipapi`.
-- **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value of 4 characters or more pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output. Setting `redact: false` turns off both the masking and that check for `probe` and `watch`, and the tool warns you when it does.
+- **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value of 4 characters or more pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. So are URL path parts of 8 characters or more, unless they're ordinary words like `mainnet-beta`, and the Basic login built from a `user:password@` URL. Name extra response headers in `redact_headers` and their values are never recorded. If a secret survives, the tool refuses to write the output. Setting `redact: false` turns off both the masking and that check for `probe` and `watch`, and the tool warns you when it does.
 - Shareable reports show endpoint **names**, not hosts, unless you pass `--show-hosts`. Vendor IP addresses (front-door DNS answers, backend gossip IPs) stay in, because they are the evidence.
 - Polite by default: 20 samples and up to 8 cross-check rounds (3 calls each), 600 ms apart, 15 s timeout, backoff on 429, stop after 3 failures (2 for the cross-check). About 50 calls per endpoint. Set `cross_check: 0` to skip the cross-check. The request count is printed. Requests identify themselves as `fatemap/<version>`; set `User-Agent` under an endpoint's `headers` to send something else to that provider.
-- Provider text is treated as untrusted. Line breaks and terminal codes are stripped, and Markdown links, images and HTML are escaped, so a vendor's reply can't forge a finding or load an image in your report. A bare web address in an error message stays visible, and some viewers make it clickable.
+- Snapshots hold your hostnames, so new ones are readable only by you (on Windows, the folder's permissions apply). So are reports made with `--show-hosts`.
+- A reply can't use up your memory: 1 MB is the limit, 8 MB for the node and validator lists, counted after decompression.
+- Provider text is treated as untrusted, and so are snapshots, which may come from someone else. Line breaks and terminal codes are stripped, and Markdown links, images and HTML are escaped, so a vendor's reply can't forge a finding or load an image in your report. A bare web address in an error message stays visible, and some viewers make it clickable.
 
 ## What it can't see
 
 **Every call you make.** A provider can route `getIdentity` differently from the calls you trade on. On Dec 21, 2026, PublicNode answered every plain `getIdentity` from a node hidden from gossip (`2r1F…`), while batched `getIdentity` and single `minimumLedgerSlot` calls came from two other nodes that *are* in gossip. The cross-check (below) catches that case. It can't tell you where `sendTransaction`, websockets or heavy reads go.
+
+**Whether the node list is honest.** The public node list and the staked-validator list each come from one of your own endpoints, the first that answers. A provider that lied there could put anyone's node on the wrong network. Set `cluster_source` to the endpoint you trust most; it's asked first.
 
 Nodes hidden from gossip, origins behind CDNs, shared carriers/power/buildings across different ASNs, and other regions (one vantage point). Free endpoints often differ from paid ones; run it with your own URLs.
 

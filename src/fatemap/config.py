@@ -7,6 +7,7 @@ scrub it from all output.
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 from dataclasses import dataclass, field, fields
@@ -16,6 +17,8 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 
 import httpx
 import yaml
+
+from .redact import basic_login
 
 ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
@@ -98,11 +101,14 @@ def _expand(value: str, secrets: list[str], where: str) -> str:
     return ENV_PATTERN.sub(repl, value)
 
 
+# Words that URL paths are made of. Masking them would blank ordinary report text and endpoint names.
+_PLAIN_WORDS = {"", "api", "archive", "beta", "devnet", "http", "https", "json", "jsonrpc", "mainnet", "node", "public",
+                "rpc", "solana", "testnet", "v1", "v2", "v3"}
+
+
 def _looks_like_key(seg: str) -> bool:
-    """Path segments like 'public' or 'solana' are not keys; long or mixed tokens are."""
-    if len(seg) >= 16:
-        return True
-    return len(seg) >= 8 and any(c.isdigit() for c in seg) and any(c.isalpha() for c in seg)
+    """Anything of 8 characters or more, unless it's made of ordinary words like 'mainnet-beta'."""
+    return len(seg) >= 8 and not all(w in _PLAIN_WORDS for w in re.split(r"[-_.]", seg.lower()))
 
 
 # Ordinary Solana RPC options. Masking their values would blank words like 'confirmed' everywhere.
@@ -126,6 +132,10 @@ def _url_secrets(url: str) -> list[str]:
         out.append(parts.username)
     if parts.password:
         out.append(parts.password)
+    if parts.username or parts.password:
+        # What actually goes over the wire, and so what a provider can echo: an Authorization: Basic header.
+        login = f"{unquote(parts.username or '')}:{unquote(parts.password or '')}"
+        out.append(base64.b64encode(login.encode()).decode().rstrip("="))
     # A provider may echo the decoded key.
     return [form for s in out for form in (s, unquote(s), unquote_plus(s))]
 
@@ -238,6 +248,9 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
                 secrets.append(val)
                 # "Bearer <token>": a provider may echo the token without the scheme.
                 secrets.extend(tok for tok in val.split()[1:] if len(tok) >= 8)
+                if val.lower().startswith("basic "):  # or the login inside it
+                    login = basic_login(val.split()[-1]) or ""
+                    secrets += [login, login.partition(":")[2]]
         endpoints.append(Endpoint(name=name, url=url, headers=headers))
 
     if defaults.geo in (False, None):  # YAML reads a bare `off` as false

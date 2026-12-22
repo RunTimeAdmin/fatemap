@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from .fetch import fetch
 from .redact import map_strings, one_line
 
 DOH_PROVIDERS = [
@@ -32,7 +33,8 @@ def is_synthetic(ip: str) -> bool:
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return True
-    if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved:
+    addr = getattr(addr, "ipv4_mapped", None) or addr  # ::ffff:10.0.0.1 is 10.0.0.1
+    if addr.is_multicast or addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved:
         return True
     return any(addr in net for net in SYNTHETIC_NETS if addr.version == net.version)
 
@@ -41,7 +43,8 @@ def doh_query(http: httpx.Client, name: str, rtype: str, timeout_s: float = 8.0)
     """Return the Answer list, [] for no records, or None if every DoH provider failed."""
     for _, url in DOH_PROVIDERS:
         try:
-            resp = http.get(
+            resp = fetch(
+                http, "GET",
                 url,
                 params={"name": name, "type": rtype},
                 headers={"accept": "application/dns-json"},
@@ -49,15 +52,15 @@ def doh_query(http: httpx.Client, name: str, rtype: str, timeout_s: float = 8.0)
             )
             if resp.status_code != 200:
                 continue
-            body = resp.json()
-        except (httpx.HTTPError, ValueError):
+            body = map_strings(resp.json(), one_line)
+        except (httpx.HTTPError, ValueError, RecursionError):
             continue
         if not isinstance(body, dict) or body.get("Status") not in (0, 3):  # NOERROR or NXDOMAIN
             continue
         answers = body.get("Answer") or []
         if not isinstance(answers, list) or not all(isinstance(a, dict) for a in answers):
             continue  # not a DNS answer; try the next provider
-        return map_strings(answers, one_line)
+        return answers
     return None
 
 

@@ -8,6 +8,8 @@ Two layers, on purpose:
 
 from __future__ import annotations
 
+import base64
+import binascii
 import html
 import json
 import re
@@ -31,11 +33,14 @@ SENSITIVE_HEADERS = {
 # Generic patterns that look like keys, used as a last line of defence.
 _QUERY_KEY_RE = re.compile(r"(?i)((?:api[-_]?key|token|key|secret|auth)=)[^&\s\"']+")
 _BEARER_RE = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}")
+_BASIC_RE = re.compile(r"(?i)\b(basic\s+)([A-Za-z0-9+/]{4,}={0,2})")
 
 
 # Text from providers and lookup services ends up in terminals and reports. Line breaks could forge a
 # finding or a heading, escape sequences could drive the terminal, and bidi marks could reorder what's shown.
-_CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]+")
+# Half a surrogate pair is legal in JSON but can't be printed or saved.
+_CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]+")
+MAX_DEPTH = 50  # our own snapshots use about 10
 # What starts a link, an image or raw HTML in Markdown. Plain [LABEL] brackets are harmless and stay readable.
 _MD_RE = re.compile(r"\\|<|\](?=\()")
 _MD_UNESCAPE_RE = re.compile(r"\\([\\<\]])")
@@ -45,15 +50,26 @@ def one_line(text: str) -> str:
     return _CONTROL_RE.sub(" ", text)
 
 
-def map_strings(obj: Any, fn: Callable[[str], str]) -> Any:
-    """Apply fn to every string value in a JSON-like structure. Keys stay as they are."""
+def map_strings(obj: Any, fn: Callable[[str], str], keys: bool = False, _depth: int = 0) -> Any:
+    """Apply fn to every string value in a JSON-like structure, and to the keys if asked."""
     if isinstance(obj, str):
         return fn(obj)
+    if _depth > MAX_DEPTH:
+        raise ValueError("JSON is nested too deeply")
     if isinstance(obj, list):
-        return [map_strings(x, fn) for x in obj]
+        return [map_strings(x, fn, keys, _depth + 1) for x in obj]
     if isinstance(obj, dict):
-        return {k: map_strings(v, fn) for k, v in obj.items()}
+        return {fn(k) if keys and isinstance(k, str) else k: map_strings(v, fn, keys, _depth + 1) for k, v in obj.items()}
     return obj
+
+
+def basic_login(token: str) -> str | None:
+    """'user:password' from an HTTP Basic token, or None if the text isn't one."""
+    try:
+        login = base64.b64decode(token + "=" * (-len(token) % 4), validate=True).decode()
+    except (binascii.Error, ValueError):
+        return None
+    return login if ":" in login and login.isprintable() else None
 
 
 def md_escape(text: str) -> str:
@@ -104,6 +120,8 @@ class Redactor:
                 value = value.replace(s, MASK)
         value = _QUERY_KEY_RE.sub(lambda m: m.group(1) + MASK, value)
         value = _BEARER_RE.sub(lambda m: m.group(1) + MASK, value)
+        # Only real logins, so that "Basic authentication required" stays readable.
+        value = _BASIC_RE.sub(lambda m: m.group(1) + MASK if basic_login(m.group(2)) else m.group(0), value)
         return value
 
     def headers(self, headers: dict[str, str]) -> dict[str, str]:
@@ -134,6 +152,20 @@ class Redactor:
             return out
         return obj
 
+    def hide_header_clues(self, snapshot: dict) -> dict:
+        """Mask header values quoted in a snapshot that was saved before their names were in redact_headers."""
+        for ep in snapshot.get("endpoints", []):
+            for clue in ep.get("clues") or []:
+                if str(clue.get("header", "")).lower() in self.sensitive_headers:
+                    clue["value"] = MASK
+        for f in snapshot.get("findings", []):
+            if f["type"] == "location_clue":
+                start, sent, rest = f["detail"].partition(" sent header ")
+                name = rest.partition(":")[0]
+                if sent and name.lower() in self.sensitive_headers:
+                    f["detail"] = f"{start}{sent}{name}: {MASK}"
+        return snapshot
+
     def _forms(self, secret: str) -> set[str]:
         """Every way a secret can appear in our outputs: raw, JSON-escaped, HTML-escaped, Markdown-escaped."""
         return {
@@ -153,21 +185,21 @@ class Redactor:
             if any(f in rendered for f in self._forms(s)):
                 raise RuntimeError("redaction failure: a configured secret survived into output")
 
-    def _assert_clean_obj(self, obj: Any) -> None:
+    def check(self, obj: Any) -> None:
         """Check the structure itself, before any encoding can disguise a secret."""
         if isinstance(obj, str):
             self.assert_clean(obj)
         elif isinstance(obj, list):
             for x in obj:
-                self._assert_clean_obj(x)
+                self.check(x)
         elif isinstance(obj, dict):
             for k, v in obj.items():
-                self._assert_clean_obj(k)
-                self._assert_clean_obj(v)
+                self.check(k)
+                self.check(v)
 
     def dumps(self, obj: Any, **kw: Any) -> str:
         clean = self.deep(obj)
-        self._assert_clean_obj(clean)
+        self.check(clean)
         rendered = json.dumps(clean, **kw)
         self.assert_clean(rendered)
         return rendered
