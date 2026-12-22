@@ -8,21 +8,21 @@ If your hostnames are themselves sensitive (a dedicated-node hostname, say), set
 ## 1. Install (Python 3.11+ or Docker)
 
 ```bash
-git clone https://github.com/RunTimeAdmin/fatemap && cd fatemap
+mkdir fatemap && cd fatemap
 python3 -m venv .venv && . .venv/bin/activate
-pip install .
+pip install fatemap
 fatemap --version
 ```
 
-Windows PowerShell: `py -m venv .venv; .venv\Scripts\Activate.ps1`, then the same `pip install .`
+Windows PowerShell: `py -m venv .venv; .venv\Scripts\Activate.ps1`, then the same `pip install fatemap`. (If you use pipx, `pipx install fatemap` replaces the venv.)
 
-Docker instead: `docker build -t fatemap .`, then in the steps below replace `fatemap` with
+Docker instead: `git clone https://github.com/RunTimeAdmin/fatemap && cd fatemap && docker build -t fatemap .`, then in the steps below replace `fatemap` with
 `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -e HELIUS_URL fatemap` (one `-e` per key variable; on Windows leave out `--user ...`).
 
 ## 2. List your endpoints (keys stay in env vars)
 
 ```bash
-cp endpoints.example.yaml endpoints.yaml     # endpoints.yaml is git-ignored
+curl -o endpoints.yaml https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/endpoints.example.yaml   # PowerShell: curl.exe
 export HELIUS_URL='https://mainnet.helius-rpc.com/?api-key=...'   # example
 # PowerShell: $env:HELIUS_URL = 'https://mainnet.helius-rpc.com/?api-key=...'
 ```
