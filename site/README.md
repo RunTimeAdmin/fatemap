@@ -2,7 +2,8 @@
 
 One static page, no build step, no trackers, and nothing loaded from other sites.
 
-- `index.html`: the page (inline CSS and a small inline script that starts the 3D diagram).
+- `index.html`: the page. `style.css` is its styling and `page.js` starts the 3D diagram.
+- `.htaccess`: the start page and the security headers. Its Content-Security-Policy blocks inline scripts, inline styles and anything from another site, so keep new code and styling in files. Upload it last, after the files it applies to.
 - `how.js`: the 3D "How it works" diagram. Plain JavaScript; the example it shows is a block of data at the top.
 - `vendor/three.min.js`: our own copy of [three.js](https://threejs.org) 0.186.1 (MIT, see `vendor/three-LICENSE.txt`), cut down to the parts `how.js` uses.
 - `how-it-works.svg`: the still version. The page shows it when a visitor prefers reduced motion or has no JavaScript or WebGL, and the main README uses it too.
