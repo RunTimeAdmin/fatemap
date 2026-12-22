@@ -351,7 +351,8 @@ def analyze(
                 continue
             if all(r["role"] == "front" and r.get("cdn") for r in roles):
                 continue  # a CDN front sitting in an incident ASN is not this case
-            incident_hit = True
+            # Reported either way, but an endpoint that refused us isn't live redundancy, so it costs no points.
+            incident_hit = incident_hit or e.get("status") == "ok"
             for inc in incidents[asn]:
                 labels = {r.get("label") for r in roles}
                 level = "CONFIRMED" if "CONFIRMED" in labels else "INFERRED" if labels == {"INFERRED"} else "STRONG"
