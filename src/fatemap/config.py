@@ -76,6 +76,7 @@ class Config:
     policy: Policy = field(default_factory=Policy)
     secrets: list[str] = field(default_factory=list)
     base_dir: Path = field(default_factory=Path.cwd)
+    warnings: list[str] = field(default_factory=list)  # legal, but probably not what was meant
 
     def endpoint(self, name: str) -> Endpoint:
         for ep in self.endpoints:
@@ -277,6 +278,28 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
     )
 
 
+def _duplicate_keys(node: yaml.Node | None) -> list[str]:
+    """YAML keeps only the last of two equal keys and says nothing, so a second policy: block drops the first."""
+    out: list[str] = []
+    todo, seen = [node], set()
+    while todo:
+        n = todo.pop()
+        if n is None or id(n) in seen:  # aliases can point back up the tree
+            continue
+        seen.add(id(n))
+        if isinstance(n, yaml.SequenceNode):
+            todo += n.value
+        elif isinstance(n, yaml.MappingNode):
+            lines: dict[str, list[int]] = {}
+            for key, value in n.value:
+                todo.append(value)
+                if isinstance(key, yaml.ScalarNode) and key.value != "<<":
+                    lines.setdefault(key.value, []).append(key.start_mark.line + 1)
+            out += [f"{k!r} is set more than once in the same block (lines {', '.join(map(str, at))}); only the last one counts"
+                    for k, at in lines.items() if len(at) > 1]
+    return out
+
+
 def load_config(path: str | Path) -> Config:
     p = Path(path)
     try:
@@ -285,9 +308,12 @@ def load_config(path: str | Path) -> Config:
         raise ConfigError(f"cannot read config {p}: {exc}") from exc
     try:
         data = yaml.safe_load(text)
+        duplicates = _duplicate_keys(yaml.compose(text, Loader=yaml.SafeLoader))
     except yaml.YAMLError as exc:
         # PyYAML's message quotes the offending line, which may hold a key.
         mark = getattr(exc, "problem_mark", None)
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
         raise ConfigError(f"invalid YAML in {p}{where}") from None
-    return parse_config(data, base_dir=p.parent)
+    cfg = parse_config(data, base_dir=p.parent)
+    cfg.warnings = [f"{p.name}: {d}" for d in duplicates]
+    return cfg

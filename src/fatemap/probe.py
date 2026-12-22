@@ -23,6 +23,7 @@ from .redact import Redactor
 from .rpc import RequestBudget, RpcClient
 
 MAX_FRONT_IPS = 4
+USER_AGENT = f"fatemap/{__version__}"  # so a provider can tell who is asking; an endpoint's own headers win
 
 Progress = Callable[[str], None]
 
@@ -42,7 +43,7 @@ def run_probe(
 ) -> dict[str, Any]:
     d = cfg.defaults
     own_http = http is None
-    http = http or httpx.Client(follow_redirects=False)
+    http = http or httpx.Client(follow_redirects=False, headers={"user-agent": USER_AGENT})
     lookup_http = lookup_http or http
     started = now()
     budget = RequestBudget()

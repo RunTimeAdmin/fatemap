@@ -90,19 +90,37 @@ def build_parser() -> argparse.ArgumentParser:
     wt.add_argument("--config", required=True)
     wt.add_argument("--every", type=_parse_every, default=_parse_every("6h"))
     wt.add_argument("--state-dir", default=".fatemap")
-    wt.add_argument("--iterations", type=int, default=0, help="stop after N runs (0 = forever)")
+    wt.add_argument("--iterations", type=_int_min(0), default=0, help="stop after N runs (0 = forever)")
     return p
 
 
-def _warn_if_unredacted(cfg: Config) -> None:
-    if not cfg.defaults.redact:
-        Console(stderr=True).print("[bold red]warning:[/] defaults.redact is false: keys can end up in snapshots and on "
-                                   "screen, and the check that refuses to write them is off.", highlight=False)
+def _warnings(cfg: Config) -> list[str]:
+    if cfg.defaults.redact:
+        return cfg.warnings
+    return [*cfg.warnings, "defaults.redact is false: keys can end up in snapshots and on screen, and the check that "
+                           "refuses to write them is off."]
+
+
+def _warn(warnings: list[str]) -> None:
+    for w in warnings:
+        Console(stderr=True).print(f"[bold red]warning:[/] {escape(w)}", highlight=False)
+
+
+def _error_text(exc: Exception) -> str:
+    """What went wrong, as console markup."""
+    if isinstance(exc, ConfigError):
+        return f"[red]config error:[/red] {escape(str(exc))}"
+    # RuntimeError is what the redactor raises when a secret survives into output.
+    if isinstance(exc, (OSError, ValueError, RuntimeError)):
+        return f"[red]error:[/red] {escape(str(exc))}"
+    where = traceback.extract_tb(exc.__traceback__)[-1]
+    # Type and place only. The message could hold a key.
+    return f"[red]internal error:[/red] {type(exc).__name__} at {Path(where.filename).name}:{where.lineno}"
 
 
 def cmd_probe(args: argparse.Namespace, console: Console) -> int:
     cfg = load_config(args.config)
-    _warn_if_unredacted(cfg)
+    _warn(_warnings(cfg))
     if args.samples is not None:
         cfg.defaults.samples = args.samples
     if args.interval_ms is not None:
@@ -137,7 +155,9 @@ def cmd_report(args: argparse.Namespace, console: Console) -> int:
     snap = snap_load(path)
     secrets: list[str] = []
     if args.config:
-        secrets = load_config(args.config).secrets
+        cfg = load_config(args.config)
+        _warn(cfg.warnings)
+        secrets = cfg.secrets
     red = Redactor(secrets)
     text = {"md": render_markdown, "html": render_html, "json": render_json}[args.format](snap, red, args.show_hosts)
     if args.out:
@@ -175,35 +195,78 @@ def cmd_diff(args: argparse.Namespace, console: Console) -> int:
     return ExitCode.SHARED if d["drift"] else ExitCode.CLEAN
 
 
+def _load_last(last: Path, console: Console) -> dict | None:
+    """The previous run, or None. A damaged file is set aside: left in place it would fail every later run."""
+    if not last.exists():
+        return None
+    try:
+        return snap_load(last)
+    except ValueError as exc:
+        bad = last.with_suffix(".bad")
+        last.replace(bad)
+        console.print(f"[red]error:[/red] {escape(str(exc))}. Moved it to {escape(bad.name)}; starting over from this run.")
+        return None
+
+
 def cmd_watch(args: argparse.Namespace, console: Console) -> int:
     state = Path(args.state_dir)
     state.mkdir(parents=True, exist_ok=True)
     last = state / "last.json"
     runs = 0
     drifted = False
-    while True:
-        cfg = load_config(args.config)
-        if not runs:
-            _warn_if_unredacted(cfg)
-        red = Redactor(cfg.secrets, cfg.defaults.redact_headers, enabled=cfg.defaults.redact)
-        # Compare what gets saved, so masking alone never looks like drift.
-        snap = json.loads(red.dumps(run_probe(cfg)))
-        failed = all(e["status"] != "ok" for e in snap["endpoints"])
-        if last.exists():
-            d = snap_diff(snap_load(last), snap)
-            stamp = datetime.now(UTC).isoformat(timespec="seconds")
-            if d["drift"]:
-                console.print(f"[bold yellow]{stamp} drift detected[/]")
-                _print_drift(d, console)
-                drifted = True
-            else:
-                console.print(f"{stamp} no drift (score {score_value(snap['score']['value'])})")
-                _print_drift(d, console)
-        snap_save(snap, last, red)
-        runs += 1
-        if args.iterations and runs >= args.iterations:
-            return ExitCode.FAILED if failed else ExitCode.SHARED if drifted else ExitCode.CLEAN
-        time.sleep(args.every)
+    failed = True  # until a run completes
+    warned: list[str] = []
+
+    def result() -> ExitCode:
+        return ExitCode.FAILED if failed else ExitCode.SHARED if drifted else ExitCode.CLEAN
+
+    try:
+        cfg = load_config(args.config)  # a wrong path or a broken config stops us here, not on every run
+        while True:
+            try:
+                if runs:
+                    cfg = load_config(args.config)  # picks up edits
+                if _warnings(cfg) != warned:
+                    warned = _warnings(cfg)
+                    _warn(warned)
+                failed, drift = _watch_once(cfg, last, console)
+                drifted = drifted or drift
+            except Exception as exc:  # one bad run must not end a monitor
+                failed = True
+                stamp = datetime.now(UTC).isoformat(timespec="seconds")
+                console.print(f"{stamp} this run failed. {_error_text(exc)}")
+            runs += 1
+            if args.iterations and runs >= args.iterations:
+                return result()
+            time.sleep(args.every)
+    except KeyboardInterrupt:  # the normal way to stop
+        console.print("Stopped.")
+        return result()
+
+
+def _watch_once(cfg: Config, last: Path, console: Console) -> tuple[bool, bool]:
+    """One probe, compared with the last. Returns (failed, drifted)."""
+    red = Redactor(cfg.secrets, cfg.defaults.redact_headers, enabled=cfg.defaults.redact)
+    # Compare what gets saved, so masking alone never looks like drift.
+    snap = json.loads(red.dumps(run_probe(cfg)))
+    failed = all(e["status"] != "ok" for e in snap["endpoints"])
+    drifted = False
+    had_last = last.exists()
+    old = _load_last(last, console)
+    if old:
+        d = snap_diff(old, snap)
+        stamp = datetime.now(UTC).isoformat(timespec="seconds")
+        drifted = d["drift"]
+        if drifted:
+            console.print(f"[bold yellow]{stamp} drift detected[/]")
+        else:
+            console.print(f"{stamp} no drift (score {score_value(snap['score']['value'])})")
+        _print_drift(d, console)
+    # Written aside, then swapped in, so stopping mid-write can't leave half a file.
+    tmp = last.with_suffix(".tmp")
+    snap_save(snap, tmp, red)
+    tmp.replace(last)
+    return failed or (had_last and not old), drifted
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -212,20 +275,10 @@ def main(argv: list[str] | None = None) -> int:
     console = Console()
     try:
         return {"probe": cmd_probe, "report": cmd_report, "diff": cmd_diff, "watch": cmd_watch}[args.cmd](args, console)
-    except ConfigError as exc:
-        console.print(f"[red]config error:[/red] {escape(str(exc))}")
-        return ExitCode.FAILED
     except KeyboardInterrupt:
         return ExitCode.FAILED
-    except (OSError, ValueError, RuntimeError) as exc:
-        # RuntimeError is what the redactor raises when a secret survives into output.
-        # Uncaught, Python would exit 1, which CI reads as "shared fate found".
-        console.print(f"[red]error:[/red] {escape(str(exc))}")
-        return ExitCode.FAILED
-    except Exception as exc:  # a bug must never exit 1: CI reads that as "shared fate found"
-        where = traceback.extract_tb(exc.__traceback__)[-1]
-        # Type and place only. The message could hold a key.
-        console.print(f"[red]internal error:[/red] {type(exc).__name__} at {Path(where.filename).name}:{where.lineno}")
+    except Exception as exc:  # uncaught, Python would exit 1, which CI reads as "shared fate found"
+        console.print(_error_text(exc))
         return ExitCode.FAILED
 
 

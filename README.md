@@ -119,6 +119,8 @@ Floor at 0. **There is no score unless at least two endpoints answered**: redund
 
 `fatemap diff` and `fatemap watch` use the same codes differently: `0` no drift, `1` drift, `2` couldn't complete.
 
+`watch` keeps going when a run fails: it prints the error and tries again at the next interval. Only a config it can't load at the start stops it. Ctrl+C is the normal way to end it. The exit code then, or after `--iterations`, is `2` if the last run failed (or none finished), `1` if any run found drift, and `0` otherwise.
+
 Drift means an endpoint stopped or started answering, its mix of nodes changed, a node moved network, a front door changed, or a shared-fate finding appeared or cleared for a reason other than luck. A node mix counts as changed only if it moved by 10 percentage points or more **and** by more than sampling luck explains (a permutation test, with a 1% false-alarm budget per diff). Differences that could be luck are listed under "Not counted as drift".
 
 That has a cost: small samples can't see small changes. In simulation, 20 samples almost never catch a node going from 20% to 5% of answers, and 100 samples catch it about two times in three. Use `--samples 100` if you care about moves that size.
@@ -130,7 +132,7 @@ That has a cost: small samples can't see small changes. In simulation, 20 sample
 - **Third parties see IP addresses and hostnames, never URLs or keys.** RIPEstat, Team Cymru (over DNS-over-HTTPS) and Cloudflare/Google DoH receive the IPs and hostnames being looked up. Set `dns: system` to keep hostnames on your own resolver. ip-api is contacted only if you opt in with `--geo ipapi`.
 - **Redaction everywhere.** URL paths, query strings, userinfo and auth headers are masked in logs, snapshots and reports. Every value of 4 characters or more pulled from an env var is scrubbed wherever it appears, including provider error messages that echo it back. If a secret survives, the tool refuses to write the output. Setting `redact: false` turns off both the masking and that check for `probe` and `watch`, and the tool warns you when it does.
 - Shareable reports show endpoint **names**, not hosts, unless you pass `--show-hosts`. Vendor IP addresses (front-door DNS answers, backend gossip IPs) stay in, because they are the evidence.
-- Polite by default: 20 samples and up to 8 cross-check rounds (3 calls each), 600 ms apart, 15 s timeout, backoff on 429, stop after 3 failures (2 for the cross-check). About 50 calls per endpoint. Set `cross_check: 0` to skip the cross-check. The request count is printed.
+- Polite by default: 20 samples and up to 8 cross-check rounds (3 calls each), 600 ms apart, 15 s timeout, backoff on 429, stop after 3 failures (2 for the cross-check). About 50 calls per endpoint. Set `cross_check: 0` to skip the cross-check. The request count is printed. Requests identify themselves as `fatemap/<version>`; set `User-Agent` under an endpoint's `headers` to send something else to that provider.
 - Provider text is treated as untrusted. Line breaks and terminal codes are stripped, and Markdown links, images and HTML are escaped, so a vendor's reply can't forge a finding or load an image in your report. A bare web address in an error message stays visible, and some viewers make it clickable.
 
 ## What it can't see
