@@ -163,6 +163,12 @@ This repository is the free, Apache-2.0 CLI: `probe`, `report`, `diff`, and a ba
 
 Scheduled monitoring with alerts (Slack, Discord, PagerDuty, webhooks), multi-region probes, and maintained incident data belong to the paid self-hosted tiers, which are not in this repository.
 
+## How it's built
+
+![FateMap's modules. config.py feeds probe.py, which runs the layers. Every Solana call goes through rpc.py, and all HTTP goes through fetch.py. The results go to graph.py for findings and a score, then into a snapshot that report.py and the diff read. redact.py guards the snapshot and the reports.](https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/docs/architecture.svg)
+
+*Orange is the path your data takes. Blue dashes are helpers. The code is in `src/fatemap/`, and `cli.py` is the way in: `probe` runs the whole path, `report` and `diff` start from saved snapshots, and `watch` repeats a probe and a diff.*
+
 ## Development
 
 ```bash

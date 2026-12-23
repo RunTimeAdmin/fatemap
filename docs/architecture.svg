@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 850" role="img" aria-labelledby="t d">
+<title id="t">FateMap architecture</title>
+<desc id="d">config.py feeds probe.py, which runs the layers. identity.py, crosscheck.py, opaque.py and cluster.py send their calls through rpc.py, and rpc.py uses fetch.py. dnsinfo.py and asn.py use fetch.py directly. The results go to graph.py, then into a snapshot, which report.py and the diff in snapshot.py read. redact.py guards the snapshot and the reports. stats.py serves the diff and crosscheck.py.</desc>
+<!-- Drawn by hand. When a module's job or its callers change, edit the text or arrow here. -->
+<style>
+  text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; text-anchor: middle; font-size: 15px; fill: #a9b4c6; }
+  .n { font-size: 16px; font-weight: 600; fill: #e6ebf3; }
+  .box rect { fill: #18202c; stroke: #3a4557; }
+  .help rect { stroke-dasharray: 5 4; }
+  .line { stroke: #f5a524; stroke-width: 2; fill: none; marker-end: url(#a); }
+  .dot { stroke: #7aa7ff; stroke-width: 2; fill: none; stroke-dasharray: 5 5; marker-end: url(#b); }
+</style>
+<defs>
+  <marker id="a" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L9 4L0 8Z" fill="#f5a524"/></marker>
+  <marker id="b" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L9 4L0 8Z" fill="#7aa7ff"/></marker>
+</defs>
+<rect width="1000" height="850" rx="10" fill="#0b0f16"/>
+
+<g class="box"><rect x="350" y="28" width="300" height="60" rx="6"/><text class="n" x="500" y="53">config.py</text><text x="500" y="75">endpoints.yaml + env vars</text></g>
+<path class="line" d="M500 88V122"/>
+
+<rect x="20" y="122" width="960" height="400" rx="8" fill="#10151e" stroke="#3a4557"/>
+<text x="500" y="152"><tspan class="n">probe.py</tspan> runs every layer once</text>
+
+<g class="box"><rect x="36" y="172" width="176" height="90" rx="6"/><text class="n" x="124" y="198">L1 identity.py</text><text x="124" y="222">getIdentity,</text><text x="124" y="243">sampled</text></g>
+<g class="box"><rect x="224" y="172" width="176" height="90" rx="6"/><text class="n" x="312" y="198">L1b crosscheck.py</text><text x="312" y="222">batched getIdentity,</text><text x="312" y="243">minimumLedgerSlot</text></g>
+<g class="box"><rect x="412" y="172" width="176" height="90" rx="6"/><text class="n" x="500" y="198">L4 opaque.py</text><text x="500" y="222">getVersion, getSlot,</text><text x="500" y="243">header clues</text></g>
+<g class="box"><rect x="600" y="172" width="176" height="90" rx="6"/><text class="n" x="688" y="198">L2 cluster.py</text><text x="688" y="222">getClusterNodes,</text><text x="688" y="243">getVoteAccounts</text></g>
+<g class="box"><rect x="788" y="172" width="176" height="110" rx="6"/><text class="n" x="876" y="198">L3 dnsinfo + asn</text><text x="876" y="222">DNS, RIPEstat,</text><text x="876" y="243">Team Cymru, city</text><text x="876" y="264">lookup if turned on</text></g>
+
+<path class="line" d="M124 262V314"/><path class="line" d="M312 262V314"/><path class="line" d="M500 262V314"/><path class="line" d="M688 262V314"/>
+<g class="box"><rect x="36" y="314" width="740" height="62" rx="6"/><text class="n" x="406" y="340">rpc.py</text><text x="406" y="362">allow-listed, read-only calls; scrubs keys from replies with redact.py</text></g>
+<path class="line" d="M406 376V432"/><path class="line" d="M876 282V432"/>
+<g class="box"><rect x="36" y="432" width="928" height="62" rx="6"/><text class="n" x="500" y="458">fetch.py</text><text x="500" y="480">HTTP with a size and time limit on every reply</text></g>
+
+<path class="line" d="M500 522V562"/>
+<g class="box"><rect x="350" y="562" width="300" height="60" rx="6"/><text class="n" x="500" y="587">graph.py</text><text x="500" y="609">findings, score, failover, exit code</text></g>
+<path class="line" d="M500 622V662"/>
+<g class="box"><rect x="350" y="662" width="300" height="60" rx="6"/><text class="n" x="500" y="687">snapshot</text><text x="500" y="709">JSON, fatemap.snapshot.v1</text></g>
+<path class="line" d="M430 722V742H330V762"/><path class="line" d="M570 722V742H670V762"/>
+<g class="box"><rect x="180" y="762" width="300" height="60" rx="6"/><text class="n" x="330" y="787">report.py</text><text x="330" y="809">terminal, md, html, json</text></g>
+<g class="box"><rect x="520" y="762" width="300" height="60" rx="6"/><text class="n" x="670" y="787">snapshot.py diff</text><text x="670" y="809">what changed between two runs</text></g>
+
+<g class="box help"><rect x="36" y="662" width="250" height="60" rx="6"/><text class="n" x="161" y="687">redact.py</text><text x="161" y="709">masks keys, blocks any leak</text></g>
+<path class="dot" d="M286 692H350"/><path class="dot" d="M230 722V762"/>
+<g class="box help"><rect x="714" y="662" width="250" height="60" rx="6"/><text class="n" x="839" y="687">stats.py</text><text x="839" y="709">permutation test, also for L1b</text></g>
+<path class="dot" d="M770 722V762"/>
+</svg>
