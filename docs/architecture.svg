@@ -41,7 +41,7 @@
 <g class="box"><rect x="180" y="762" width="300" height="60" rx="6"/><text class="n" x="330" y="787">report.py</text><text x="330" y="809">terminal, md, html, json</text></g>
 <g class="box"><rect x="520" y="762" width="300" height="60" rx="6"/><text class="n" x="670" y="787">snapshot.py diff</text><text x="670" y="809">what changed between two runs</text></g>
 
-<g class="box help"><rect x="36" y="662" width="250" height="60" rx="6"/><text class="n" x="161" y="687">redact.py</text><text x="161" y="709">masks keys, blocks any leak</text></g>
+<g class="box help"><rect x="36" y="662" width="250" height="60" rx="6"/><text class="n" x="161" y="687">redact.py</text><text x="161" y="709">masks keys, fails closed</text></g>
 <path class="dot" d="M286 692H350"/><path class="dot" d="M230 722V762"/>
 <g class="box help"><rect x="714" y="662" width="250" height="60" rx="6"/><text class="n" x="839" y="687">stats.py</text><text x="839" y="709">permutation test, also for L1b</text></g>
 <path class="dot" d="M770 722V762"/>
