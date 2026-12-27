@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +25,18 @@ def save(snapshot: dict[str, Any], path: str | Path, redactor: Redactor) -> None
     write_private(path, redactor.dumps(snapshot, indent=2) + "\n")
 
 
+def _open_private(path: str, flags: int) -> int:
+    fd = os.open(path, flags, 0o600)
+    # The mode above only counts for a new file. Leave devices alone: as root this would lock /dev/null for everyone.
+    if os.name == "posix" and stat.S_ISREG(os.fstat(fd).st_mode):
+        with contextlib.suppress(OSError):  # someone else's file that we may write but not chmod
+            os.fchmod(fd, 0o600)
+    return fd
+
+
 def write_private(path: str | Path, text: str) -> None:
-    """Write a file that holds hostnames. A new one is readable by its owner only (Windows ignores the mode)."""
-    with open(path, "w", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as fh:
+    """Write a file that holds hostnames, readable by its owner only, also when it replaces one (Windows ignores the mode)."""
+    with open(path, "w", encoding="utf-8", opener=_open_private) as fh:
         fh.write(text)
 
 

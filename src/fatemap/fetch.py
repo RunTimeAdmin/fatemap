@@ -21,6 +21,32 @@ LARGE = 8_000_000  # parsed JSON can take 50 times its size in memory, so not mu
 SLOW_FACTOR = 4
 
 
+class _Gunzip:
+    """Unpacks gzip as it arrives. A reply may be several gzip parts in a row (RFC 1952), with zero padding after them."""
+
+    def __init__(self) -> None:
+        self.z = zlib.decompressobj(wbits=31)
+        self.started = False
+
+    def feed(self, data: bytes, room: int) -> bytes:
+        """The unpacked bytes, at most `room` of them. The caller gives up on a reply that fills the room."""
+        out = bytearray()
+        while data and len(out) < room:
+            if self.z.eof:
+                data = data.lstrip(b"\0")
+                if not data:
+                    break
+                self.z = zlib.decompressobj(wbits=31)
+            self.started = True
+            out += self.z.decompress(data, room - len(out))
+            data = self.z.unused_data
+        return bytes(out)
+
+    @property
+    def cut_short(self) -> bool:
+        return self.started and not self.z.eof
+
+
 class BadReply(httpx.HTTPError):
     """The reply breaks a limit or can't be unpacked. Asking again won't help."""
 
@@ -36,7 +62,7 @@ def fetch(http: httpx.Client, method: str, url: str, *, limit: int = SMALL, time
         encoding = resp.headers.get("content-encoding", "").strip().lower()
         if encoding not in ("", "identity", "gzip", "x-gzip"):
             raise BadReply("reply uses a compression we didn't ask for")
-        unzip = zlib.decompressobj(wbits=31) if "gzip" in encoding else None
+        unzip = _Gunzip() if "gzip" in encoding else None
         body, received = bytearray(), 0
         for chunk in resp.stream:
             received += len(chunk)
@@ -44,7 +70,7 @@ def fetch(http: httpx.Client, method: str, url: str, *, limit: int = SMALL, time
                 raise BadReply(too_big)
             if unzip:
                 try:
-                    chunk = unzip.decompress(chunk, limit + 1 - len(body))
+                    chunk = unzip.feed(chunk, limit + 1 - len(body))
                 except zlib.error:
                     raise BadReply("reply has damaged compression") from None
             body += chunk
@@ -52,6 +78,8 @@ def fetch(http: httpx.Client, method: str, url: str, *, limit: int = SMALL, time
                 raise BadReply(too_big)
             if time.monotonic() > deadline:
                 raise httpx.ReadTimeout("reply took too long")
+        if unzip and unzip.cut_short:  # the checksum at the end never came
+            raise BadReply("compressed reply was cut short")
     out = httpx.Response(resp.status_code, content=bytes(body), request=resp.request)
     out.headers = resp.headers  # set afterwards, or httpx would try to unpack the body again
     return out
