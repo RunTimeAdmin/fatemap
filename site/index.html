@@ -75,7 +75,7 @@ FINDINGS <span class="c">(trimmed)</span>
 
 Redundancy score: <span class="warn">70 / 100</span>  <span class="c">(v0.1 heuristic; weights not yet validated)</span></pre>
       <p>The obvious reading was wrong. Pocket and PublicNode returned the same node identity, which looks like a shared machine. Our first version stopped there. Then we asked PublicNode for more than its name, and two other nodes answered. A matching identity is a lead, not proof of where your calls go.</p>
-      <p>What did hold up: the official endpoint sits on the network behind the August outage, and PublicNode's real answers came from Allnodes' network, where one of Pocket's twenty also landed. Pocket refuses the cross-check, so FateMap says it couldn't check instead of giving it a pass.</p>
+      <p>What did hold up: asked from the US, the official endpoint answered from the network behind the August outage (in some other regions, DNS also hands out a second network), and PublicNode's real answers came from Allnodes' network, where one of Pocket's twenty also landed. Pocket refuses the cross-check, so FateMap says it couldn't check instead of giving it a pass.</p>
       <p class="muted small">Pools rotate, so repeat runs give different answers. Raise the sample count before you trust a quiet result. These were free public endpoints; paid plans can route differently, so run it against your own URLs.</p>
     </section>
 
