@@ -98,6 +98,9 @@ def test_unpacking_stops_at_the_limit(server, monkeypatch):
         def __init__(self, **kw):
             self.z = real(**kw)
 
+        def __getattr__(self, name):
+            return getattr(self.z, name)
+
         def decompress(self, data, room):
             out = self.z.decompress(data, room)
             seen.append(len(out))
@@ -149,7 +152,7 @@ def test_uint(value, want):
     ("getVersion", "[" * 900 + "]" * 900),
     ("getVoteAccounts", '{"current":[{"nodePubkey":"x","activatedStake":1' + "0" * 400 + "}]}"),
     ("getClusterNodes", '[{{"pubkey":"{}","version":{}}}]'.format(OFFICIAL_ID, "[" * 900 + "]" * 900)),
-])
+], ids=["slot-true", "slot-huge", "slot-negative", "version-nested-100k", "version-nested-900", "stake-huge", "node-nested-900"])
 def test_odd_values_never_stop_the_run(method, result):
     def handler(req, world):
         body = json.loads(req.content) if req.content else None
@@ -177,7 +180,8 @@ def test_batch_id_true_is_not_id_1():
     assert r.result == ["right", None]
 
 
-@pytest.mark.parametrize("text", ["[" * 100_000, '{"Status":0,"Answer":[{"data":' + "[" * 900 + "]" * 900 + "}]}"])
+@pytest.mark.parametrize("text", ["[" * 100_000, '{"Status":0,"Answer":[{"data":' + "[" * 900 + "]" * 900 + "}]}"],
+                         ids=["nested-100k", "nested-900"])
 def test_nested_dns_answer_counts_as_no_answer(text):
     assert doh_query(httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=text))), "a.test", "A") is None
 
