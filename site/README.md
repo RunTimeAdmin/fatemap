@@ -4,6 +4,9 @@ One static page, no build step, no trackers, and nothing loaded from other sites
 
 - `index.html`: the page. `style.css` is its styling and `page.js` starts the 3D diagram.
 - `.htaccess`: the start page and the security headers. Its Content-Security-Policy blocks inline scripts, inline styles and anything from another site, so keep new code and styling in files. Upload it last, after the files it applies to.
+- `hero.js`: the "pick a backup" game at the top. The made-up example is the `WIRES` block.
+- `outage.js`: the August 12 outage as 1,000 squares, each 0.1% of staked SOL.
+- `fonts/archivo.woff2`: our own copy of Archivo (OFL, see `fonts/archivo-LICENSE.txt`). `.htaccess` needs `font-src 'self'` for it.
 - `how.js`: the 3D "How it works" diagram. Plain JavaScript; the example it shows is a block of data at the top.
 - `vendor/three.min.js`: our own copy of [three.js](https://threejs.org) 0.186.1 (MIT, see `vendor/three-LICENSE.txt`), cut down to the parts `how.js` uses.
 - `how-it-works.svg`: the still version. The page shows it when a visitor prefers reduced motion or has no JavaScript or WebGL, and the main README uses it too.
