@@ -16,11 +16,12 @@
 <meta name="twitter:description" content="Three RPC vendors isn't redundancy if they land on the same node. Free, self-hosted, Apache-2.0.">
 <meta name="twitter:image" content="https://fatemap.dev/og.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230d1117'/%3E%3Ccircle cx='10' cy='11' r='3' fill='%23f5a524'/%3E%3Ccircle cx='22' cy='11' r='3' fill='%23f5a524'/%3E%3Ccircle cx='16' cy='23' r='3.5' fill='%23ff5d5d'/%3E%3Cpath d='M10 11L16 23L22 11' stroke='%23f5a524' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="wrap">
-  <header class="top">
+<div class="page">
+  <header class="top wrap">
     <a class="brand" href="/">fate<span>map</span></a>
     <nav>
       <a href="#how">How it works</a>
@@ -31,31 +32,62 @@
 
   <main>
     <div class="hero">
-      <p class="eyebrow">Free CLI · Solana RPC · Apache-2.0</p>
-      <h1>Three RPC vendors isn't redundancy if they share <em>one node</em>.</h1>
-      <p class="lede">FateMap asks each of your Solana RPC endpoints which node is answering, then maps those nodes to the networks they live in. It tells you which of your "independent" providers would go down together. It runs on your machine, and your endpoint list stays there.</p>
-      <div class="cta">
-        <a class="btn primary" href="https://github.com/RunTimeAdmin/fatemap">Get it on GitHub</a>
-        <a class="btn ghost" href="https://github.com/RunTimeAdmin/fatemap/blob/main/docs/desk-runbook.md">Read the 15-minute desk runbook</a>
+      <div class="wrap pitch">
+        <h1>Three RPC vendors isn't redundancy if they share one node.</h1>
+        <div>
+          <p class="lede">FateMap asks each of your Solana RPC endpoints which node is answering, then maps those nodes to the networks they live in. It shows which of your "independent" providers would go down together.</p>
+          <div class="cta">
+            <a class="btn primary" href="https://github.com/RunTimeAdmin/fatemap">Get it on GitHub</a>
+            <a class="btn ghost" href="https://github.com/RunTimeAdmin/fatemap/blob/main/docs/desk-runbook.md">Read the 15-minute desk runbook</a>
+          </div>
+          <p class="fine">Free and Apache-2.0. Python 3.11+ or Docker. Runs on your machine, read-only, no wallets or account.</p>
+        </div>
       </div>
-      <p class="fine">Python 3.11+ or Docker. Read-only RPC calls. No wallets, no keys, no account.</p>
+      <div class="game" id="game">
+        <div class="wrap">
+          <p class="ask" role="status"><b>Your primary is about to go down.</b> <span>Pick a backup.</span></p>
+          <div class="plates">
+            <div class="plate" data-id="p"><i class="led"></i><b>Primary</b><span>In use today</span></div>
+            <button type="button" class="plate" data-id="a"><i class="led"></i><b>Vendor A</b><span>Dedicated nodes</span></button>
+            <button type="button" class="plate" data-id="b"><i class="led"></i><b>Vendor B</b><span>Built for traders</span></button>
+            <button type="button" class="plate" data-id="c"><i class="led"></i><b>Vendor C</b><span>Global edge network</span></button>
+          </div>
+        </div>
+        <svg class="room" aria-hidden="true"></svg>
+        <p class="wrap madeup">These vendors and networks are made up. The outage below is real.</p>
+        <noscript><p class="wrap">With JavaScript on, you can pick a backup here and see whether it survives.</p></noscript>
+      </div>
     </div>
 
-    <section id="why">
-      <h2>Why this exists</h2>
-      <p>On August 12, 2026, a routing failure at one hosting network, TeraSwitch (AS20326), knocked validators offline for about 33 minutes. A leaked default route, spread by a route reflector. One network, one bad afternoon.</p>
-      <div class="incident">
-        <div><b>28.83%</b><span>of staked SOL delinquent</span></div>
-        <div><b>~33 min</b><span>outage duration</span></div>
-        <div><b>~4.5 pts</b><span>short of the 33.34% finality threshold</span></div>
+    <section id="why" class="night">
+      <div class="wrap">
+        <h2>On August 12, 2026, one network's bad afternoon came within about 4.5 points of stopping Solana's finality.</h2>
+        <div class="field">
+          <canvas role="img" aria-label="A thousand squares, each 0.1% of staked SOL. 288 of them go dark. Finality stops at 333."></canvas>
+        </div>
+        <div class="key">
+          <p><b>28.83%</b> of staked SOL went delinquent. Each square is 0.1%.</p>
+          <p><b>33.34%</b> is where finality stops. That's the white line.</p>
+          <p><b>About 33 minutes</b> is how long the outage lasted.</p>
+        </div>
+        <div class="two">
+          <p>A routing failure at one hosting network, TeraSwitch (AS20326), started it: a leaked default route, spread by a route reflector.</p>
+          <p>If your primary and backup RPC both sit on a network like that, your failover plan fails with it. Vendors don't tell you where their nodes run, and a pool can hand your backup the same machine as your primary.</p>
+        </div>
+        <p class="sources"><button type="button" class="replay" hidden>Replay the outage</button> <span>Sources: <a href="https://solanacompass.com/news/teraswitch-routing-failure-brought-solana-within-45-points-of-a-finality-halt">Solana Compass</a>, <a href="https://solanafloor.com/news/solana-hit-86-of-its-halt-threshold">SolanaFloor</a>. The order the squares go dark is for show.</span></p>
       </div>
-      <p>If your primary and backup RPC both sit on a network like that, your failover plan fails with it. The trouble is that vendors don't tell you where their nodes run, and a pool can hand your backup the same machine as your primary. FateMap is how you check, instead of assuming.</p>
-      <p class="muted smaller">Sources: <a href="https://solanacompass.com/news/teraswitch-routing-failure-brought-solana-within-45-points-of-a-finality-halt">Solana Compass</a>, <a href="https://solanafloor.com/news/solana-hit-86-of-its-halt-threshold">SolanaFloor</a>.</p>
     </section>
 
     <section id="finding">
+<div class="wrap">
+<div class="intro">
       <h2>What it found on day one</h2>
       <p>On December 21, 2026, we pointed FateMap at three free public endpoints: Solana's official mainnet RPC, PublicNode and Pocket Network. Twenty samples each, from one cloud box.</p>
+
+      <p>The obvious reading was wrong. Pocket and PublicNode returned the same node identity, which looks like a shared machine. Our first version stopped there. Then we asked PublicNode for more than its name, and two other nodes answered. A matching identity is a lead, not proof of where your calls go.</p>
+      <p>What did hold up: asked from the US, the official endpoint answered from the network behind the August outage (in some other regions, DNS also hands out a second network), and PublicNode's real answers came from Allnodes' network, where one of Pocket's twenty also landed. Pocket refuses the cross-check, so FateMap says it couldn't check instead of giving it a pass.</p>
+</div>
+<div>
 <pre class="term"><span class="c">$ fatemap probe --config endpoints.yaml --samples 20</span>
 
 FINDINGS <span class="c">(trimmed)</span>
@@ -74,12 +106,13 @@ FINDINGS <span class="c">(trimmed)</span>
               answer getIdentity (batched calls failed).
 
 Redundancy score: <span class="warn">70 / 100</span>  <span class="c">(v0.1 heuristic; weights not yet validated)</span></pre>
-      <p>The obvious reading was wrong. Pocket and PublicNode returned the same node identity, which looks like a shared machine. Our first version stopped there. Then we asked PublicNode for more than its name, and two other nodes answered. A matching identity is a lead, not proof of where your calls go.</p>
-      <p>What did hold up: asked from the US, the official endpoint answered from the network behind the August outage (in some other regions, DNS also hands out a second network), and PublicNode's real answers came from Allnodes' network, where one of Pocket's twenty also landed. Pocket refuses the cross-check, so FateMap says it couldn't check instead of giving it a pass.</p>
       <p class="muted small">Pools rotate, so repeat runs give different answers. Raise the sample count before you trust a quiet result. These were free public endpoints; paid plans can route differently, so run it against your own URLs.</p>
+</div>
+</div>
     </section>
 
-    <section id="how">
+    <section id="how" class="night">
+<div class="wrap">
       <h2>How it works</h2>
       <p>Here's a made-up desk with one primary and two backups. Walk down the stack, then take a network offline and see who's left.</p>
       <div class="how" id="how-demo">
@@ -117,7 +150,13 @@ Redundancy score: <span class="warn">70 / 100</span>  <span class="c">(v0.1 heur
       </div>
       <p class="muted small">The vendors, nodes, addresses and AS numbers in this example are invented. The failure isn't: on August 12, 2026 the network that went down was TeraSwitch, AS20326. The cross-check covers those two calls, not every call you make.</p>
       <noscript><p class="muted small">With JavaScript on, this picture is a 3D model you can turn and break.</p></noscript>
-      <p class="gap">Every finding carries a label, so you know how hard the evidence is:</p>
+</div>
+    </section>
+
+    <section id="evidence">
+<div class="wrap split">
+<div>
+      <h2>Every finding says how hard the evidence is</h2>
       <table>
         <tr><th>Label</th><th>Meaning</th></tr>
         <tr><td class="lab-c">CONFIRMED</td><td>Direct evidence, such as two endpoints returning the same node identity with no cross-check against it.</td></tr>
@@ -126,6 +165,9 @@ Redundancy score: <span class="warn">70 / 100</span>  <span class="c">(v0.1 heur
         <tr><td class="lab-o">OPAQUE / UNKNOWN</td><td>We couldn't see behind it, or it refused us. Never reported as "safe."</td></tr>
       </table>
       <p class="muted small">Exit codes are CI-friendly: 0 no shared node, 1 shared node found, 2 couldn't run, 3 partial. Set <code>fail_on: shared_asn</code> to fail on shared networks too.</p>
+</div>
+<div>
+<h2>Install it and look</h2>
 <pre class="term"><span class="c"># install</span>
 pipx install fatemap     <span class="c"># or, inside a venv: pip install fatemap</span>
 
@@ -133,9 +175,12 @@ pipx install fatemap     <span class="c"># or, inside a venv: pip install fatema
 curl -o endpoints.yaml https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/endpoints.example.yaml
 fatemap probe --config endpoints.yaml --samples 20
 fatemap report --out report.md</pre>
+</div>
+</div>
     </section>
 
     <section id="privacy">
+<div class="wrap">
       <h2>Self-hosted. Your endpoint list stays yours.</h2>
       <p>Your RPC URLs often carry API keys, and your provider mix is nobody's business. So there's no FateMap server to send them to.</p>
       <div class="two">
@@ -150,12 +195,16 @@ fatemap report --out report.md</pre>
           <li><b>Shareable reports</b> show endpoint names, not hosts.</li>
         </ul>
       </div>
-      <p class="muted small">This page has no trackers and loads nothing from other sites. The 3D diagram runs on one small script and a copy of three.js, both served from fatemap.dev.</p>
+      <p class="muted small">This page has no trackers and loads nothing from other sites. The pictures run on small scripts and a copy of three.js, all served from fatemap.dev.</p>
+    </div>
     </section>
 
     <section id="limits">
+<div class="wrap split">
+<div>
       <h2>What it can't see</h2>
-      <p>Honest limits, so you don't over-read a good score:</p>
+      <p>Honest limits, so you don't over-read a good score.</p>
+</div>
       <ul class="clean">
         <li>Where every call goes. FateMap cross-checks <code>getIdentity</code> against two other reads, and some providers refuse one of them. Nothing here tells you where <code>sendTransaction</code> or websockets land.</li>
         <li>Nodes hidden from gossip, and origins behind CDNs.</li>
@@ -163,9 +212,11 @@ fatemap report --out report.md</pre>
         <li>Other regions. Results come from wherever you run it.</li>
         <li>The score is a v0.1 heuristic with untested weights. The findings matter more than the number. You get no score unless at least two endpoints answer. A good score means no shared fate was found, not that none exists.</li>
       </ul>
+    </div>
     </section>
 
-    <section id="start">
+    <section id="start" class="amber">
+<div class="wrap">
       <h2>Run it on your own stack</h2>
       <p>Running a trading desk or validator team? The one-page runbook gets you from install to a shareable report in about 15 minutes.</p>
       <div class="cta">
@@ -173,14 +224,17 @@ fatemap report --out report.md</pre>
         <a class="btn ghost" href="https://github.com/RunTimeAdmin/fatemap">Source on GitHub</a>
       </div>
       <p class="fine">The CLI is free and Apache-2.0: probe, report, diff and a terminal-only watch. Scheduled alerting and multi-region probes are planned as separate paid self-hosted tiers.</p>
+    </div>
     </section>
   </main>
 
-  <footer>
+  <footer class="wrap">
     <p>FateMap is an independent open-source project, not affiliated with Solana, the Solana Foundation or any RPC provider named here. Provider names describe one probe of free public endpoints on one day; results change as pools rotate.</p>
     <p>Built by David Cooper, CCIE #14019 · <a href="https://runtimeadmin.com">runtimeadmin.com</a> · <a href="https://x.com/defiauditccie">@defiauditccie</a> · Apache-2.0</p>
   </footer>
 </div>
+<script type="module" src="hero.js"></script>
+<script type="module" src="outage.js"></script>
 <script type="module" src="page.js"></script>
 </body>
 </html>
