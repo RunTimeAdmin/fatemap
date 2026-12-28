@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fatemap"
 dynamic = ["version"]   # read from src/fatemap/__init__.py
-description = "Find which of your 'independent' Solana RPC providers would fail together."
+description = "Find which of your 'independent' RPC providers would fail together, on Solana and EVM chains."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "David Cooper" }]
-keywords = ["solana", "rpc", "redundancy", "shared-fate", "asn", "bgp", "network", "reliability", "cli"]
+keywords = ["solana", "ethereum", "evm", "rpc", "redundancy", "shared-fate", "asn", "bgp", "network", "reliability", "cli"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
@@ -33,7 +33,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "respx>=0.21", "ruff>=0.6"]
+ws = ["websockets>=15"]       # for ws_url
+sign = ["cryptography>=42"]   # for report --sign
+dev = ["pytest>=8", "respx>=0.21", "ruff>=0.6", "websockets>=15", "cryptography>=42"]
 
 [project.urls]
 Homepage = "https://fatemap.dev"

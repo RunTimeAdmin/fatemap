@@ -26,6 +26,10 @@ FAIL_ON_LEVELS = ("confirmed_shared_node", "shared_asn", "any_inferred")
 DNS_MODES = ("doh", "system", "both")
 KNOWN_ASN_SOURCES = ("ripestat", "cymru_doh")
 
+# `evm` is any other EVM chain, with its ID in `chain_id`.
+EVM_CHAIN_IDS = {"ethereum": 1, "base": 8453, "arbitrum": 42161, "bnb": 56}
+CHAINS = ("solana", *EVM_CHAIN_IDS, "evm")
+
 
 class ConfigError(Exception):
     """Raised for any problem with the config file. Maps to exit code 2."""
@@ -36,10 +40,17 @@ class Endpoint:
     name: str
     url: str
     headers: dict[str, str] = field(default_factory=dict)
+    chain: str = "solana"
+    chain_id: int | None = None  # only with chain: evm
+    ws_url: str | None = None
 
     @property
     def host(self) -> str:
         return urlsplit(self.url).hostname or ""
+
+    @property
+    def ws_host(self) -> str:
+        return urlsplit(self.ws_url or "").hostname or ""
 
 
 @dataclass
@@ -56,6 +67,7 @@ class Defaults:
     redact: bool = True
     redact_headers: list[str] = field(default_factory=list)
     probe_location: str | None = None
+    max_block_lag: int | dict[str, int] | None = None  # EVM: blocks behind before it's flagged; None = about a minute
 
 
 @dataclass
@@ -103,7 +115,9 @@ def _expand(value: str, secrets: list[str], where: str) -> str:
 
 # Words that URL paths are made of. Masking them would blank ordinary report text and endpoint names.
 _PLAIN_WORDS = {"", "api", "archive", "beta", "devnet", "http", "https", "json", "jsonrpc", "mainnet", "node", "public",
-                "rpc", "solana", "testnet", "v1", "v2", "v3"}
+                "rpc", "solana", "testnet", "v1", "v2", "v3",
+                "arbitrum", "avalanche", "base", "binance", "bnb", "bsc", "eth", "ethereum", "evm", "optimism", "polygon",
+                "one", "sepolia", "smartchain", "websocket", "ws", "wss"}
 
 
 def _looks_like_key(seg: str) -> bool:
@@ -160,6 +174,12 @@ def _is_str_list(v: Any) -> bool:
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
 
 
+def _is_block_lag(v: Any) -> bool:
+    if isinstance(v, dict):
+        return all(k in CHAINS[1:] and _is_int(n) and n >= 0 for k, n in v.items())
+    return v is None or (_is_int(v) and v >= 0)
+
+
 # key -> (check, human description). Anything not listed here is rejected as unknown.
 _DEFAULT_CHECKS: dict[str, tuple[Any, str]] = {
     "samples": (lambda v: _is_int(v) and v >= 1, "an integer >= 1"),
@@ -174,6 +194,7 @@ _DEFAULT_CHECKS: dict[str, tuple[Any, str]] = {
     "redact": (lambda v: isinstance(v, bool), "true or false"),
     "redact_headers": (_is_str_list, "a list of header names"),
     "probe_location": (lambda v: v is None or isinstance(v, str), "text or null"),
+    "max_block_lag": (_is_block_lag, f"a whole number of blocks, or one per chain ({', '.join(CHAINS[1:])})"),
 }
 _POLICY_CHECKS: dict[str, tuple[Any, str]] = {
     "fail_on": (lambda v: v in FAIL_ON_LEVELS, f"one of {FAIL_ON_LEVELS}"),
@@ -196,6 +217,38 @@ def _apply(section: str, raw: Any, target: Any, checks: dict[str, tuple[Any, str
         setattr(target, key, val)
 
 
+_ENDPOINT_KEYS = {"name", "url", "headers", "chain", "chain_id", "ws_url"}
+
+
+def _chain(raw: dict, name: str) -> tuple[str, int | None]:
+    chain, chain_id = raw.get("chain", "solana"), raw.get("chain_id")
+    if chain not in CHAINS:
+        raise ConfigError(f"endpoints[{name}].chain must be one of {', '.join(CHAINS)}, got {chain!r}. "
+                          f"For any other EVM chain use evm, plus its chain_id")
+    if chain_id is not None and chain != "evm":
+        raise ConfigError(f"endpoints[{name}].chain_id only goes with chain: evm. For {chain} it's already known")
+    if chain_id is not None and not (_is_int(chain_id) and 0 < chain_id < 2**53):
+        raise ConfigError(f"endpoints[{name}].chain_id must be a positive whole number")
+    # `chain: evm` with a known ID is that chain, so both spellings compare with each other.
+    known = next((c for c, n in EVM_CHAIN_IDS.items() if n == chain_id), None)
+    return (known, None) if known else (chain, chain_id)
+
+
+def _read_url(raw: Any, secrets: list[str], name: str, key: str, schemes: tuple[str, str]) -> str:
+    """Expand and check one URL, and register whatever in it could be a key."""
+    url = _expand(str(raw), secrets, f"endpoints[{name}].{key}")
+    try:
+        parts = urlsplit(url)
+        valid = parts.scheme in schemes and bool(parts.hostname) and parts.port != 0
+        httpx.URL(url)
+    except (ValueError, httpx.InvalidURL):  # don't chain or quote it: the message can hold the key
+        valid = False
+    if not valid:
+        raise ConfigError(f"endpoints[{name}]: {key} must be {schemes[0]}({schemes[1][-1]})://host/...")
+    secrets.extend(_url_secrets(url))
+    return url
+
+
 def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("config must be a YAML mapping")
@@ -203,6 +256,7 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
         raise ConfigError(f"unsupported config version {data.get('version')!r}")
 
     secrets: list[str] = []
+    warnings: list[str] = []
 
     defaults = Defaults()
     _apply("defaults", data.get("defaults") or {}, defaults, _DEFAULT_CHECKS)
@@ -227,16 +281,12 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
         if name in seen:
             raise ConfigError(f"endpoints[{i}]: duplicate name {name!r}")
         seen.add(name)
-        url = _expand(str(raw["url"]), secrets, f"endpoints[{name}].url")
-        try:
-            parts = urlsplit(url)
-            valid = parts.scheme in ("http", "https") and bool(parts.hostname) and parts.port != 0
-            httpx.URL(url)
-        except (ValueError, httpx.InvalidURL):  # don't chain or quote it: the message can hold the key
-            valid = False
-        if not valid:
-            raise ConfigError(f"endpoints[{name}]: url must be http(s)://host/...")
-        secrets.extend(_url_secrets(url))
+        chain, chain_id = _chain(raw, name)
+        url = _read_url(raw["url"], secrets, name, "url", ("http", "https"))
+        ws_url = _read_url(raw["ws_url"], secrets, name, "ws_url", ("ws", "wss")) if raw.get("ws_url") is not None else None
+        unknown = [k for k in raw if k not in _ENDPOINT_KEYS]
+        if unknown:  # a warning, because these were always let through
+            warnings.append(f"endpoints[{name}]: ignoring unknown key(s) {', '.join(map(repr, unknown))}")
         headers: dict[str, str] = {}
         headers_raw = raw.get("headers") or {}
         if not isinstance(headers_raw, dict):
@@ -251,7 +301,7 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
                 if val.lower().startswith("basic "):  # or the login inside it
                     login = basic_login(val.split()[-1]) or ""
                     secrets += [login, login.partition(":")[2]]
-        endpoints.append(Endpoint(name=name, url=url, headers=headers))
+        endpoints.append(Endpoint(name=name, url=url, headers=headers, chain=chain, chain_id=chain_id, ws_url=ws_url))
 
     if defaults.geo in (False, None):  # YAML reads a bare `off` as false
         defaults.geo = "off"
@@ -260,6 +310,9 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
     if defaults.cluster_source is not None and defaults.cluster_source not in seen:
         raise ConfigError(f"defaults.cluster_source {defaults.cluster_source!r} is not one of your endpoints "
                           f"({', '.join(e.name for e in endpoints)}). Use one of those, or null")
+
+    if any(e.name == defaults.cluster_source and e.chain != "solana" for e in endpoints):
+        raise ConfigError(f"defaults.cluster_source {defaults.cluster_source!r} is not a Solana endpoint")
 
     failover = None
     if data.get("failover"):
@@ -274,6 +327,10 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
             if n not in seen:
                 raise ConfigError(f"failover names {n!r}, but your endpoints are {', '.join(e.name for e in endpoints)}. "
                                   f"Use those names under failover, or delete the failover block")
+        served = {e.name: (e.chain, e.chain_id) for e in endpoints}
+        for n in backups:
+            if served[n] != served[primary]:
+                raise ConfigError(f"failover: {n!r} serves another chain than {primary!r}, so it can't back it up")
         failover = Failover(primary=primary, backups=backups)
 
     policy = Policy()
@@ -288,6 +345,7 @@ def parse_config(data: dict[str, Any], base_dir: Path | None = None) -> Config:
         policy=policy,
         secrets=uniq,
         base_dir=base_dir or Path.cwd(),
+        warnings=warnings,
     )
 
 
@@ -328,5 +386,5 @@ def load_config(path: str | Path) -> Config:
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
         raise ConfigError(f"invalid YAML in {p}{where}") from None
     cfg = parse_config(data, base_dir=p.parent)
-    cfg.warnings = [f"{p.name}: {d}" for d in duplicates]
+    cfg.warnings = [f"{p.name}: {d}" for d in [*duplicates, *cfg.warnings]]
     return cfg

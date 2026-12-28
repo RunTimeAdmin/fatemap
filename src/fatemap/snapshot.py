@@ -56,6 +56,19 @@ def _bad_nodes(nodes: Any) -> list[int]:
                     and isinstance(i.get("share"), (int, float)) and 0 <= i["share"] <= 1.000001)]
 
 
+def _bad_extras(ep: dict) -> list[str]:
+    """Parts only some endpoints have: a chain, EVM readings, a websocket check."""
+    bad = [] if isinstance(ep.get("chain", "solana"), str) else ["chain"]
+    evm, ws = ep.get("evm"), ep.get("ws")
+    ids = evm.get("chain_ids") if isinstance(evm, dict) else []
+    if (evm is not None and not isinstance(evm, dict)) or not isinstance(ids, list) or not all(
+            isinstance(c, dict) and isinstance(c.get("chain_id"), int) for c in ids):
+        bad.append("evm")
+    if ws is not None and not (isinstance(ws, dict) and isinstance(ws.get("network") or {}, dict)):
+        bad.append("ws")
+    return bad
+
+
 def load(path: str | Path) -> dict[str, Any]:
     """Load a snapshot. A malformed file raises ValueError (exit 2), not a KeyError deep in a renderer."""
     try:
@@ -76,6 +89,7 @@ def load(path: str | Path) -> dict[str, Any]:
         if not _count(ep.get("samples")):
             problems.append(f"endpoints[{i}].samples")
         problems += [f"endpoints[{i}].identities[{j}]" for j in _bad_nodes(ep.get("identities"))]
+        problems += [f"endpoints[{i}].{k}" for k in _bad_extras(ep)]
         cross = ep.get("cross_check")
         if cross is not None and not (isinstance(cross, dict) and isinstance(cross.get("nodes", []), list)):
             problems.append(f"endpoints[{i}].cross_check")
@@ -108,6 +122,9 @@ def _ep_view(ep: dict) -> dict[str, Any]:
         "asn_of": {k: (i.get("backend") or {}).get("asn") for k, i in nodes.items()},
         "front_asns": set((ep.get("front_door") or {}).get("asns", [])),
         "cdn_front": bool((ep.get("front_door") or {}).get("cdn_front")),
+        "chain_ids": {c["chain_id"] for c in (ep.get("evm") or {}).get("chain_ids", [])},
+        "ws": (ep.get("ws") or {}).get("status"),
+        "ws_asn": ((ep.get("ws") or {}).get("network") or {}).get("asn"),
     }
 
 
@@ -176,6 +193,12 @@ def diff(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
                     found.append(f"{name}: node {ident[:8]}… moved from AS{x} to AS{y}")
             if a["front_asns"] != b["front_asns"] or a["cdn_front"] != b["cdn_front"]:
                 found.append(f"{name}: front door {_asns(a['front_asns'])} -> {_asns(b['front_asns'])}")
+            if a["chain_ids"] and b["chain_ids"] and a["chain_ids"] != b["chain_ids"]:
+                found.append(f"{name}: chain ID {sorted(a['chain_ids'])} -> {sorted(b['chain_ids'])}")
+            if a["ws"] and b["ws"] and a["ws"] != b["ws"]:
+                found.append(f"{name}: websocket {a['ws']} -> {b['ws']}")
+            if a["ws_asn"] and b["ws_asn"] and a["ws_asn"] != b["ws_asn"]:
+                found.append(f"{name}: websocket moved from AS{a['ws_asn']} to AS{b['ws_asn']}")
         if found:
             changed.add(name)
             changes += found

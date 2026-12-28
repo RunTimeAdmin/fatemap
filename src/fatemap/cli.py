@@ -17,6 +17,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from . import __version__
+from .attest import KEY_ENV, Signer, attest, key_secrets, key_text
 from .config import Config, ConfigError, load_config, resolve_geo
 from .exitcodes import ExitCode
 from .graph import exit_code
@@ -61,7 +62,7 @@ def _int_min(minimum: int):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="fatemap", description="Find which of your Solana RPC providers would fail together.")
+    p = argparse.ArgumentParser(prog="fatemap", description="Find which of your RPC providers would fail together (Solana and EVM chains).")
     p.add_argument("--version", action="version", version=f"fatemap {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -83,6 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--out")
     rp.add_argument("--show-hosts", action="store_true")
     rp.add_argument("--config", help="optional: config whose secrets should also be scrubbed")
+
+    rp.add_argument("--sign", action="store_true",
+                    help=f"with --format json: add key facts and an Ed25519 signature. The private key comes from {KEY_ENV}")
 
     df = sub.add_parser("diff", help="compare two snapshots")
     df.add_argument("old")
@@ -154,6 +158,10 @@ def _latest_snapshot() -> Path:
 
 
 def cmd_report(args: argparse.Namespace, console: Console) -> int:
+    if args.sign and args.format != "json":
+        raise ValueError("--sign needs --format json")
+    if args.sign and args.show_hosts:
+        raise ValueError("--sign and --show-hosts don't go together: a signed report never holds hostnames")
     path = _latest_snapshot() if args.snapshot == "latest" else args.snapshot
     snap = snap_load(path)
     secrets: list[str] = []
@@ -162,9 +170,18 @@ def cmd_report(args: argparse.Namespace, console: Console) -> int:
         cfg = load_config(args.config)
         _warn(cfg.warnings)
         secrets, private_headers = cfg.secrets, cfg.defaults.redact_headers
+    signer = None
+    if args.sign:
+        signer = Signer.from_text(key_text())
+        secrets = [*secrets, *key_secrets(key_text())]
     red = Redactor(secrets, private_headers)
     snap = red.hide_header_clues(snap)
-    text = {"md": render_markdown, "html": render_html, "json": render_json}[args.format](snap, red, args.show_hosts)
+    if signer:
+        text = json.dumps(attest(snap, red, signer), indent=2) + "\n"
+        # stderr, so stdout stays pure JSON
+        Console(stderr=True).print(f"Signed. Public key: {signer.public_key}", style="dim", highlight=False, soft_wrap=True)
+    else:
+        text = {"md": render_markdown, "html": render_html, "json": render_json}[args.format](snap, red, args.show_hosts)
     if args.out:
         if args.show_hosts:
             write_private(args.out, text)
