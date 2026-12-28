@@ -280,9 +280,9 @@ FateMap finds networks with RIPEstat and Team Cymru. City lookups, and the share
 
 ## How it's built
 
-![FateMap's modules. config.py feeds probe.py, which runs the layers. Every RPC call goes through rpc.py, and all HTTP goes through fetch.py. The results go to graph.py for findings and a score, then into a snapshot that report.py and the diff read. redact.py guards the snapshot and the reports.](https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/docs/architecture.svg)
+![FateMap's modules. config.py feeds probe.py, which runs the layers. Every RPC call goes through rpc.py, and all HTTP goes through fetch.py. solana.py and evm.py decide what each chain is asked, and ws.py opens websockets. The results go to graph.py for findings and a score, then into a snapshot that report.py and the diff read. attest.py signs the JSON report. redact.py guards the snapshot and the reports.](https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/docs/architecture.svg)
 
-*Orange is the path your data takes. Blue dashes are helpers. The code is in `src/fatemap/`, and `cli.py` is the way in: `probe` runs the whole path, `report` and `diff` start from saved snapshots, and `watch` repeats a probe and a diff. Not drawn: `solana.py` and `evm.py`, the chain adapters `probe.py` picks from, `ws.py` for websockets and `attest.py` for signing.*
+*Orange is the path your data takes. Blue dashes are helpers. The code is in `src/fatemap/`, and `cli.py` is the way in: `probe` runs the whole path, `report` and `diff` start from saved snapshots, and `watch` repeats a probe and a diff.*
 
 ## Development
 

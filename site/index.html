@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FateMap: find which Solana RPC providers would fail together</title>
-<meta name="description" content="FateMap is a free, self-hosted CLI that checks whether your 'independent' Solana RPC providers share a node or a hosting network. Apache-2.0.">
+<title>FateMap: find which RPC providers would fail together</title>
+<meta name="description" content="FateMap is a free, self-hosted CLI that checks whether your 'independent' RPC providers share a node or a hosting network, on Solana and EVM chains. Apache-2.0.">
 <link rel="canonical" href="https://fatemap.dev/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://fatemap.dev/">
-<meta property="og:title" content="FateMap: shared-failure map for Solana RPC">
+<meta property="og:title" content="FateMap: shared-failure map for RPC endpoints">
 <meta property="og:description" content="Three RPC vendors isn't redundancy if they land on the same node. A free, self-hosted CLI that shows which providers would fail together.">
 <meta property="og:image" content="https://fatemap.dev/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="FateMap: shared-failure map for Solana RPC">
+<meta name="twitter:title" content="FateMap: shared-failure map for RPC endpoints">
 <meta name="twitter:description" content="Three RPC vendors isn't redundancy if they land on the same node. Free, self-hosted, Apache-2.0.">
 <meta name="twitter:image" content="https://fatemap.dev/og.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230d1117'/%3E%3Ccircle cx='10' cy='11' r='3' fill='%23f5a524'/%3E%3Ccircle cx='22' cy='11' r='3' fill='%23f5a524'/%3E%3Ccircle cx='16' cy='23' r='3.5' fill='%23ff5d5d'/%3E%3Cpath d='M10 11L16 23L22 11' stroke='%23f5a524' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
@@ -35,7 +35,7 @@
       <div class="wrap pitch">
         <h1>Three RPC vendors isn't redundancy if they share one node.</h1>
         <div>
-          <p class="lede">FateMap asks each of your Solana RPC endpoints which node is answering, then maps those nodes to the networks they live in. It shows which of your "independent" providers would go down together.</p>
+          <p class="lede">FateMap asks each of your Solana RPC endpoints which node is answering, then maps those nodes to the networks they live in. It shows which of your "independent" providers would go down together. It checks Ethereum, Base and other EVM chains too, though they <a href="#chains">reveal less</a>.</p>
           <div class="cta">
             <a class="btn primary" href="https://github.com/RunTimeAdmin/fatemap">Get it on GitHub</a>
             <a class="btn ghost" href="https://github.com/RunTimeAdmin/fatemap/blob/main/docs/desk-runbook.md">Read the 15-minute desk runbook</a>
@@ -153,6 +153,26 @@ Redundancy score: <span class="warn">70 / 100</span>  <span class="c">(v0.1 heur
 </div>
     </section>
 
+    <section id="chains">
+<div class="wrap split">
+<div>
+      <h2>EVM chains tell you less, and FateMap says so</h2>
+      <p>On Solana, <code>getIdentity</code> names the node that answers. Ethereum, Base, Arbitrum, BNB Chain and the other EVM chains have nothing like it.</p>
+      <p>So FateMap can't tell you whether two EVM vendors share a node, or where their nodes are hosted. The score stops at 85 there, and a run that finds nothing shared exits 3 (partial), never 0.</p>
+</div>
+<div>
+      <table>
+        <tr><th>What it checks</th><th>What you learn</th></tr>
+        <tr><td>Front door</td><td>Whether two vendors sit behind the same network or CDN.</td></tr>
+        <tr><td>Chain ID</td><td>Whether the endpoint is on the chain you think it is.</td></tr>
+        <tr><td>Block height</td><td>Whether it lags the others, or goes backwards.</td></tr>
+        <tr><td>Software and routing</td><td>Whether one URL is a pool of different nodes, or answers batches from somewhere else.</td></tr>
+      </table>
+      <p class="muted small">Each chain is judged on its own, because a Base endpoint can't back up an Ethereum one.</p>
+</div>
+</div>
+    </section>
+
     <section id="evidence">
 <div class="wrap split">
 <div>
@@ -164,7 +184,7 @@ Redundancy score: <span class="warn">70 / 100</span>  <span class="c">(v0.1 heur
         <tr><td class="lab-i">INFERRED</td><td>A hint: a vendor header naming a datacenter, a city lookup, or a shared identity the cross-check contradicts.</td></tr>
         <tr><td class="lab-o">OPAQUE / UNKNOWN</td><td>We couldn't see behind it, or it refused us. Never reported as "safe."</td></tr>
       </table>
-      <p class="muted small">Exit codes are CI-friendly: 0 no shared node, 1 shared node found, 2 couldn't run, 3 partial. Set <code>fail_on: shared_asn</code> to fail on shared networks too.</p>
+      <p class="muted small">Exit codes are CI-friendly: 0 no shared node, 1 shared node found, 2 couldn't run, 3 partial, which includes every clean EVM run. Set <code>fail_on: shared_asn</code> to fail on shared networks too.</p>
 </div>
 <div>
 <h2>Install it and look</h2>
@@ -175,6 +195,7 @@ pipx install fatemap     <span class="c"># or, inside a venv: pip install fatema
 curl -o endpoints.yaml https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/endpoints.example.yaml
 fatemap probe --config endpoints.yaml --samples 20
 fatemap report --out report.md</pre>
+<p class="muted small">Two extras, both optional: <code>pipx install 'fatemap[ws,sign]'</code> adds a one-time check of each websocket you list, and signed JSON reports that a CI gate or a customer can verify. <a href="https://github.com/RunTimeAdmin/fatemap#websockets-optional">How they work</a>.</p>
 </div>
 </div>
     </section>
@@ -186,7 +207,7 @@ fatemap report --out report.md</pre>
       <div class="two">
         <ul class="clean">
           <li><b>Runs on your machine.</b> No account, no telemetry, no hosted service.</li>
-          <li><b>Read-only calls only:</b> <code>getIdentity</code>, <code>getVersion</code>, <code>getSlot</code>, <code>getClusterNodes</code>, <code>getVoteAccounts</code>, <code>minimumLedgerSlot</code>. No transactions, no wallets, no keys asked for.</li>
+          <li><b>Read-only calls only:</b> <code>getIdentity</code>, <code>getVersion</code>, <code>getSlot</code>, <code>getClusterNodes</code>, <code>getVoteAccounts</code>, <code>minimumLedgerSlot</code>. On EVM: <code>eth_chainId</code>, <code>eth_blockNumber</code>, <code>eth_syncing</code>, <code>web3_clientVersion</code>. On a Solana websocket: <code>slotSubscribe</code>, <code>slotUnsubscribe</code>. No transactions, no wallets.</li>
           <li><b>Redaction everywhere.</b> URL paths, query strings and auth headers are masked in logs, snapshots and reports. If a secret survives, the tool refuses to write the output.</li>
         </ul>
         <ul class="clean">
@@ -206,8 +227,8 @@ fatemap report --out report.md</pre>
       <p>Honest limits, so you don't over-read a good score.</p>
 </div>
       <ul class="clean">
-        <li>Where every call goes. FateMap cross-checks <code>getIdentity</code> against two other reads, and some providers refuse one of them. Nothing here tells you where <code>sendTransaction</code> or websockets land.</li>
-        <li>Nodes hidden from gossip, and origins behind CDNs.</li>
+        <li>Where every call goes. FateMap cross-checks <code>getIdentity</code> against two other reads, and some providers refuse one of them. Nothing here tells you where <code>sendTransaction</code> lands. The websocket check shows the network that answered, not the node.</li>
+        <li>Which node answers on an EVM chain, Solana nodes hidden from gossip, and origins behind CDNs.</li>
         <li>Shared carriers, power and buildings across different networks.</li>
         <li>Other regions. Results come from wherever you run it.</li>
         <li>The score is a v0.1 heuristic with untested weights. The findings matter more than the number. You get no score unless at least two endpoints answer. A good score means no shared fate was found, not that none exists.</li>
@@ -229,7 +250,7 @@ fatemap report --out report.md</pre>
   </main>
 
   <footer class="wrap">
-    <p>FateMap is an independent open-source project, not affiliated with Solana, the Solana Foundation or any RPC provider named here. Provider names describe one probe of free public endpoints on one day; results change as pools rotate.</p>
+    <p>FateMap is an independent open-source project, not affiliated with any blockchain, foundation or RPC provider named here. Provider names describe one probe of free public endpoints on one day; results change as pools rotate.</p>
     <p>Built by David Cooper, CCIE #14019 · <a href="https://runtimeadmin.com">runtimeadmin.com</a> · <a href="https://x.com/defiauditccie">@defiauditccie</a> · Apache-2.0</p>
   </footer>
 </div>

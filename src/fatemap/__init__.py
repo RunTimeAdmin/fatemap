@@ -1,3 +1,3 @@
-"""FateMap: find shared fate across Solana RPC providers."""
+"""FateMap: find shared fate across RPC providers, on Solana and EVM chains."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
