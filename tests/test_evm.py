@@ -115,6 +115,14 @@ def test_mixed_client_versions_behind_one_url():
     assert f["level"] == "INFERRED" and GETH in f["detail"] and RETH in f["detail"]
 
 
+def test_wording_seen_in_the_first_live_run():
+    """2026-12-28: "runs Geth, Geth", and one endpoint that "could still share one" with nobody."""
+    v2 = GETH.replace("1.16.7", "1.16.8")
+    snap = evm_probe(EvmWorld(a=Provider(HETZNER, client=lambda n: GETH if n % 2 else v2)))
+    assert "runs Geth " in text(snap) and "Geth, Geth" not in text(snap)
+    assert "EVM hides which node answers for a." in snap["summary"] and "still share" not in text(snap)
+
+
 # ------------------------------------------------------------ the rest
 
 

@@ -282,8 +282,8 @@ def findings(endpoints: list[dict]) -> list[dict]:
     if ok:
         out.append({"level": "OPAQUE", "type": "no_node_identity", "endpoints": ok,
                     "detail": f"No EVM call names the node that answers, so which machines and networks sit behind "
-                              f"{', '.join(ok)} can't be seen. Only their front doors are compared. "
-                              f"They could still share a node."})
+                              f"{', '.join(ok)} can't be seen. Only front doors are compared."
+                              + (" They could still share a node." if len(ok) > 1 else "")})
     return out
 
 

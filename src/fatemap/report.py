@@ -127,8 +127,8 @@ def iter_endpoint_rows(ep: dict, show_hosts: bool, repeat_labels: bool, code: bo
         yield [ep["name"], *host, _err_cell(ep), "-", "-", "-", _front_cell(ep)]
         return
     if ep.get("evm"):
-        clients = [str(v.get("client")) for v in ep.get("versions") or [] if isinstance(v, dict)]
-        yield [ep["name"], *host, "not shown on EVM" + (f"; runs {', '.join(c.split('/')[0][:20] for c in clients[:3])}" if clients else ""),
+        names = list(dict.fromkeys(str(v.get("client")).split("/")[0][:20] for v in ep.get("versions") or [] if isinstance(v, dict)))
+        yield [ep["name"], *host, "not shown on EVM" + (f"; runs {', '.join(names[:3])}" if names else ""),
                f"{ep['samples']}/{ep.get('samples_attempted', ep['samples'])}", _latency_cell(ep["evm"]),
                "can't be seen", _front_cell(ep)]
         return

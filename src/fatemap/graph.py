@@ -683,7 +683,9 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
         if f["type"] == "block_lag":
             lines.append(f"{f['endpoints'][0]} was at least {f['block_lag']} blocks behind.")
         if f["type"] == "no_node_identity":
-            lines.append(f"EVM hides which node answers, so {', '.join(f['endpoints'])} could still share one.")
+            names = f["endpoints"]
+            lines.append(f"EVM hides which node answers, so {', '.join(names)} could still share one." if len(names) > 1 else
+                         f"EVM hides which node answers for {names[0]}.")
         if f["type"] == "ws_failed":
             lines.append(f"{f['endpoints'][0]}'s websocket could not be checked.")
         if f["type"] == "shared_ws_asn":
