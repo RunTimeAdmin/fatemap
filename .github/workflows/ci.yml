@@ -19,7 +19,7 @@ jobs:
       - run: pip install ruff==0.17.8
       - run: ruff check src tests
 
-  audit:   # known vulnerabilities in what `pip install .` pulls in
+  audit:   # known vulnerabilities in what `pip install .[ws,sign]` pulls in
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -27,7 +27,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pip-audit==2.10.1
-      - run: pip-audit .
+      - name: Audit the package with its optional extras
+        run: |
+          python -m venv --without-pip /tmp/clean
+          pip --python /tmp/clean/bin/python install ".[ws,sign]"
+          pip-audit --path /tmp/clean/lib/python3.12/site-packages
 
   test:
     strategy:

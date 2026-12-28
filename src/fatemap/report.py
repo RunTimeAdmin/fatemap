@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
+from .chains import chain_label
 from .graph import is_validator, pct, short, visibility
 from .redact import Redactor, map_strings, md_escape, md_unescape, one_line
 
@@ -34,7 +35,7 @@ def shareable(snapshot: dict[str, Any], show_hosts: bool) -> dict[str, Any]:
     hosts = set()
     for ep in s.get("endpoints", []):
         fd = ep.get("front_door") or {}
-        hosts |= {h.lower() for h in [ep.pop("host", None), *(fd.pop("cname", None) or [])] if h}
+        hosts |= {h.lower() for h in [ep.pop("host", None), (ep.get("ws") or {}).pop("host", None), *(fd.pop("cname", None) or [])] if h}
     # Providers echo hostnames in error pages. A host the user chose as an endpoint name stays.
     hosts = {h for h in hosts if not any(h in n for n in names)}
     if not hosts:
@@ -83,6 +84,8 @@ def _front_cell(ep: dict) -> str:
 
 
 def _err_cell(ep: dict) -> str:
+    if ep["status"] == "wrong_chain":
+        return "answers for another chain"
     err = (ep.get("errors") or [{}])[0]
     msg = err.get("message") or ""
     status = f"HTTP {err['http_status']} " if err.get("http_status") else ""
@@ -101,7 +104,14 @@ def score_value(value: float | None) -> str:
 def _score_line(sc: dict) -> tuple[str, str]:
     if sc["value"] is None:
         return "No redundancy score", sc.get("reason") or "not enough endpoints answered"
-    return f"Redundancy score: {score_value(sc['value'])}", f"{sc['heuristic']} heuristic; weights not yet validated"
+    where = f"{sc['chain']}, the lowest of your chains; " if sc.get("chain") else ""
+    return f"Redundancy score: {score_value(sc['value'])}", f"{where}{sc['heuristic']} heuristic; weights not yet validated"
+
+
+def _other_scores(s: dict) -> list[str]:
+    """One line per chain, when there is more than one."""
+    return [f"{label}: {score_value(sc.get('value'))}" + (f" ({sc.get('reason')})" if sc.get("value") is None else "")
+            for label, sc in (s.get("scores_by_chain") or {}).items() if isinstance(sc, dict)]
 
 
 def iter_endpoint_rows(ep: dict, show_hosts: bool, repeat_labels: bool, code: bool = False):
@@ -112,8 +122,15 @@ def iter_endpoint_rows(ep: dict, show_hosts: bool, repeat_labels: bool, code: bo
     code=True wraps node identities in backticks (Markdown).
     """
     host = [ep.get("host", "")] if show_hosts else []
+    ep = {**ep, "name": f"{ep['name']} ({chain_label(ep)})"} if ep.get("evm") else ep
     if ep["status"] != "ok":
         yield [ep["name"], *host, _err_cell(ep), "-", "-", "-", _front_cell(ep)]
+        return
+    if ep.get("evm"):
+        names = list(dict.fromkeys(str(v.get("client")).split("/")[0][:20] for v in ep.get("versions") or [] if isinstance(v, dict)))
+        yield [ep["name"], *host, "not shown on EVM" + (f"; runs {', '.join(names[:3])}" if names else ""),
+               f"{ep['samples']}/{ep.get('samples_attempted', ep['samples'])}", _latency_cell(ep["evm"]),
+               "can't be seen", _front_cell(ep)]
         return
     for n, i in enumerate(ep["identities"]):
         lead = repeat_labels or n == 0
@@ -160,6 +177,8 @@ def render_terminal(snapshot: dict, redactor: Redactor, console: Console | None 
     console.print(f"[bold]{escape(head)}[/bold]  ({escape(why)})", highlight=False)
     for dd in sc["deductions"]:
         console.print(f"  -{dd['points']:g}  {dd['reason']}", highlight=False, markup=False)
+    for line in _other_scores(s):
+        console.print(f"  {line}", highlight=False, markup=False)
     if (s.get("settings") or {}).get("geo", "off") == "off":
         console.print("City lookup was off, so shared-metro checks were skipped (use --geo to enable).", style="dim")
     rb = s.get("request_budget") or {}
@@ -177,12 +196,18 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
     out.append(f"Probed {esc(s.get('started_at'))} from {esc(s.get('probe_location') or '') or 'one location (unlabelled)'}. "
                f"{esc(s['settings']['samples'])} identity samples per endpoint"
                + (f", up to {esc(s['settings']['cross_check'])} cross-check rounds." if s["settings"].get("cross_check") else "."))
+    evm = any(ep.get("evm") for ep in s["endpoints"])
+    solana = any(not ep.get("evm") for ep in s["endpoints"])
+    if not solana:
+        out[-1] = out[-1].replace(" identity samples", " samples")
     out.append("")
     sc = s["score"]
     title, why = _score_line(sc)
     out += [f"**{esc(title)}** ({esc(why)})", ""]
     for dd in sc["deductions"]:
         out.append(f"- −{dd['points']:g}: {esc(dd['reason'])}")
+    if s.get("scores_by_chain"):
+        out += ["", "Per chain:", "", *(f"- {esc(line)}" for line in _other_scores(s))]
     out += ["", "## In plain English", ""]
     out += [f"- {esc(line)}" for line in s.get("summary", [])]
     out += ["", "## Endpoints", ""]
@@ -204,6 +229,11 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
                 continue
             floor = "" if b.get("asn_complete", True) else "at least "
             hidden = "" if b.get("asn_complete", True) else "; part of the path is hidden"
+            if b.get("nodes_unseen"):
+                out.append(f"- {b['name']}: which nodes it uses can't be seen on this chain; at least {pct(b['asn_share'])} on a "
+                           f"network the primary depends on ({b['status']})"
+                           f"{'. Overlap: ' + ', '.join(f'{n} ({h})' for n, h in b['asn_via'].items()) if b.get('asn_via') else ''}.")
+                continue
             out.append(f"- {b['name']}: {pct(b['node_share'])} of getIdentity samples on a node the primary uses"
                        f"{' (a lead only: the cross-check disputes it)' if b.get('node_doubted') else ''}; "
                        f"{floor}{pct(b['asn_share'])} on a network the primary depends on ({b['status']}{hidden})"
@@ -215,9 +245,13 @@ def render_markdown(snapshot: dict, redactor: Redactor, show_hosts: bool = False
     out += ["", "## What this can't see", ""]
     if geo_off:
         out.append("- City-level overlap: geolocation was off for this run, so shared-metro checks were skipped.")
-    out += [
+    if evm:
+        out.append("- Which node answers an EVM endpoint, or where it is hosted: no EVM call says. Only front doors are compared there.")
+    if solana:
+        out.append(
             "- Which node serves every call you make. The cross-check tests batched getIdentity and minimumLedgerSlot; "
-            "a provider can route sendTransaction, websockets or heavy reads somewhere else again.",
+            "a provider can route sendTransaction, websockets or heavy reads somewhere else again.")
+    out += [
             "- Nodes hidden from gossip, and origins behind CDNs.",
             "- Upstream carriers, power and buildings shared across different networks.",
             "- Other regions: results are from one vantage point.",

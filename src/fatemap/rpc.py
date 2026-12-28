@@ -1,4 +1,4 @@
-"""Minimal read-only Solana JSON-RPC client.
+"""Minimal read-only JSON-RPC client.
 
 Rules learned from the live probe on 2026-12-21:
 - Never send "params": {}. The official endpoint and Pocket answer -32602.
@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,6 +21,7 @@ from .config import Endpoint
 from .fetch import LARGE, SMALL, BadReply, fetch
 from .redact import map_strings, one_line
 
+# What a Solana client may send. Each chain adapter has its own list.
 ALLOWED_METHODS = {
     "getIdentity",
     "getVersion",
@@ -52,8 +53,9 @@ class RpcResult:
     attempts: int = 1
 
 
-def build_payload(method: str, params: list[Any] | None, req_id: int) -> dict[str, Any]:
-    if method not in ALLOWED_METHODS:
+def build_payload(method: str, params: list[Any] | None, req_id: int,
+                  allowed: Collection[str] = ALLOWED_METHODS) -> dict[str, Any]:
+    if method not in allowed:
         raise ValueError(f"method {method!r} is not on the read-only allow list")
     payload: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
     if params is not None:
@@ -75,6 +77,7 @@ class RpcClient:
         sleep: Callable[[float], None] = time.sleep,
         budget: RequestBudget | None = None,
         scrub: Callable[[str], str] = lambda s: s,
+        methods: Collection[str] = ALLOWED_METHODS,
     ):
         self.endpoint = endpoint
         self.http = http
@@ -84,17 +87,18 @@ class RpcClient:
         self.sleep = sleep
         self.budget = budget
         self.scrub = scrub  # removes secrets; must run before any truncation, or half a key survives
+        self.methods = methods
         self._id = 0
 
     def call(self, method: str, params: list[Any] | None = None) -> RpcResult:
         self._id += 1
-        return self._send(build_payload(method, params, self._id), 1)
+        return self._send(build_payload(method, params, self._id, self.methods), 1)
 
     def call_batch(self, methods: list[str]) -> RpcResult:
         """One HTTP request, several calls. result is a list in the order asked; a call that failed is None."""
         first = self._id + 1
         self._id += len(methods)
-        r = self._send([build_payload(m, None, first + n) for n, m in enumerate(methods)], len(methods))
+        r = self._send([build_payload(m, None, first + n, self.methods) for n, m in enumerate(methods)], len(methods))
         if r.ok:
             by_id = {x["id"]: x.get("result") for x in r.result if isinstance(x, dict) and uint(x.get("id"))}
             r.result = [by_id.get(first + n) for n in range(len(methods))]

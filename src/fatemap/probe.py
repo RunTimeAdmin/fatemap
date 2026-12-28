@@ -11,16 +11,17 @@ import httpx
 
 from . import __version__
 from .asn import AsnResolver
-from .cluster import fetch_cluster, fetch_stakes
+from .chains import ChainAdapter, Job, Tools, adapter_for
 from .config import Config
-from .crosscheck import CrossChecker
 from .datafiles import load_cdn_data, load_incidents
 from .dnsinfo import detect_cdn, is_synthetic, resolve_host, resolve_system
-from .graph import analyze
-from .identity import sample_identity
-from .opaque import get_slot, header_clues, sample_versions
-from .redact import Redactor
+from .evm import EvmAdapter
+from .graph import analyze_chains
+from .opaque import header_clues
+from .redact import Redactor, one_line
 from .rpc import RequestBudget, RpcClient
+from .solana import SolanaAdapter
+from .ws import probe_ws, require_websockets
 
 MAX_FRONT_IPS = 4
 USER_AGENT = f"fatemap/{__version__}"  # so a provider can tell who is asking; an endpoint's own headers win
@@ -40,6 +41,7 @@ def run_probe(
     system_resolver: Callable[[str], list[str]] = resolve_system,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     progress: Progress = _noop,
+    ws_probe: Callable[..., dict[str, Any]] = probe_ws,
 ) -> dict[str, Any]:
     d = cfg.defaults
     own_http = http is None
@@ -48,54 +50,36 @@ def run_probe(
     started = now()
     budget = RequestBudget()
     redactor = Redactor(cfg.secrets, d.redact_headers, enabled=d.redact)
-    clients = {
-        ep.name: RpcClient(ep, http, timeout_s=d.timeout_s, sleep=sleep, budget=budget, scrub=redactor.text)
+    solana = SolanaAdapter()
+    adapters: dict[str, ChainAdapter] = {"solana": solana, "evm": EvmAdapter()}
+    family = {ep.name: adapter_for(ep.chain) for ep in cfg.endpoints}
+    jobs = [
+        Job(ep, RpcClient(ep, http, timeout_s=d.timeout_s, sleep=sleep, budget=budget, scrub=redactor.text,
+                          methods=adapters[family[ep.name]].methods))
         for ep in cfg.endpoints
-    }
+    ]
+    in_use = [(adapters[f], [j for j in jobs if family[j.endpoint.name] == f]) for f in adapters if f in family.values()]
+    if ws_probe is probe_ws and any(ep.ws_url for ep in cfg.endpoints):
+        require_websockets()  # before anything is sent, not after minutes of sampling
     cdn_data = load_cdn_data()
     incidents = load_incidents(cfg.policy.known_incident_asns, cfg.base_dir)
     asn = AsnResolver(lookup_http, d.asn_sources, timeout_s=min(d.timeout_s, 10), geo=d.geo)
 
+    tools = Tools(settings=d, sleep=sleep, asn=asn, progress=progress,
+                  clues=lambda headers: header_clues(headers, redactor.sensitive_headers if d.redact else ()))
+
     try:
-        # Layer 1 (+ Layer 4 version sampling and header clues)
-        records: list[dict[str, Any]] = []
-        for ep in cfg.endpoints:
-            progress(f"sampling getIdentity on {ep.name} ({d.samples}x)")
-            check = CrossChecker(clients[ep.name], d.cross_check, d.samples, d.interval_ms, sleep) if d.cross_check else None
-            res = sample_identity(clients[ep.name], d.samples, d.interval_ms, sleep,
-                                  after_sample=check.after_sample if check else lambda i: None)
-            rec: dict[str, Any] = {
-                "name": ep.name,
-                "host": ep.host,
-                "status": res.status,
-                "samples_attempted": res.samples_attempted,
-                "samples": res.samples_ok,
-                "identities": res.identities,
-                "errors": res.errors,
-                "headers_seen": sorted(res.headers),
-                "clues": header_clues(res.headers, redactor.sensitive_headers if d.redact else ()),
-                "versions": [],
-                "cross_check": check.result(res.identities) if check and res.status == "ok" else None,
-                "_headers": res.headers,
-            }
-            if res.status == "ok" and d.version_samples:
-                rec["versions"] = sample_versions(clients[ep.name], d.version_samples, d.interval_ms, sleep)
-            records.append(rec)
+        # Layers 1 and 4: who answers, and what the replies give away. How depends on the chain.
+        for job in jobs:
+            ep = job.endpoint
+            job.record = {"name": ep.name, "host": ep.host, "chain": ep.chain,
+                          **({"chain_id": ep.chain_id} if ep.chain_id else {}),
+                          **adapters[family[ep.name]].sample(job, tools)}
+        records = [job.record for job in jobs]
 
-        # Slots, taken close together (weak INFERRED signal).
-        slots = {r["name"]: get_slot(clients[r["name"]]) for r in records if r["status"] == "ok"}
-        top = max((s for s in slots.values() if s is not None), default=None)
-        for r in records:
-            s = slots.get(r["name"])
-            r["slot"] = s
-            r["slot_lag"] = (top - s) if (s is not None and top is not None) else None
-
-        # Layer 2
-        ok_clients = [clients[r["name"]] for r in records if r["status"] == "ok"]
-        progress("fetching getClusterNodes")
-        cluster = fetch_cluster(ok_clients, d.cluster_source)
-        progress("fetching the list of staked validators")
-        stakes = fetch_stakes(ok_clients, d.cluster_source) or {}
+        # Layer 2: what needs the endpoints side by side (heights, Solana's node list).
+        for adapter, own in in_use:
+            adapter.compare(own, tools)
 
         # Layer 3a/3b: front doors
         for r in records:
@@ -117,47 +101,36 @@ def run_probe(
                 "signals": cdn["signals"],
             }
 
-        # Layer 2 + 3d: backends
-        for r in records:
-            front_ips = set(r["front_door"]["dns_a"])
-            # One staked validator, every time, looks like a fixed answer. In a rotating pool a member that also
-            # votes is more likely a real node (Pocket has one), so those are left alone.
-            named = {i["identity"] for i in [*r["identities"], *((r["cross_check"] or {}).get("nodes", []))]}
-            fixed = named & stakes.keys() if len(named) == 1 else set()
-            for ident in [*r["identities"], *((r["cross_check"] or {}).get("nodes", []))]:
-                node = cluster.lookup(ident["identity"]) if cluster.nodes else None
-                if node is None:
-                    # None, not False: without the list we can't say a node is hidden.
-                    ident.update({"in_cluster": False if cluster.nodes else None, "gossip_ip": None, "backend": None,
-                                  "location_label": "OPAQUE" if cluster.nodes else "UNKNOWN"})
-                    continue
-                ident.update({"in_cluster": True, "gossip": node["gossip"], "gossip_ip": node["gossip_ip"],
-                              "rpc": node["rpc"], "node_version": node["version"]})
-                ip = node["gossip_ip"]
-                if not ip or is_synthetic(ip):
-                    ident.update({"backend": None, "location_label": "UNKNOWN"})
-                    continue
-                info = asn.lookup(ip)
-                ident["backend"] = {k: info.get(k) for k in
-                                    ("asn", "prefix", "org", "city", "region", "country", "registry_country",
-                                     "asn_by_source", "label")}
-                if not info.get("asn"):
-                    ident["location_label"] = "UNKNOWN"
-                elif ip in front_ips and not r["front_door"]["cdn_front"] and info["label"] == "STRONG":
-                    ident["location_label"] = "CONFIRMED"  # DNS address == advertised gossip address
-                else:
-                    ident["location_label"] = info["label"]  # STRONG, or INFERRED on source disagreement
-                if ident["identity"] in fixed:
-                    ident["validator_stake_sol"] = round(stakes[ident["identity"]])
-                    if ident.get("location_label") == "STRONG":
-                        ident["location_label"] = "INFERRED"  # where the validator is, not where your calls go
+        # Layer 3d: backends
+        for adapter, own in in_use:
+            adapter.locate(own, tools)
+
+        # Layer 5: websockets, for endpoints that name one
+        for job in jobs:
+            ep = job.endpoint
+            if not ep.ws_url:
+                continue
+            progress(f"opening the websocket of {ep.name}")
+            ws = ws_probe(ep.ws_url, ep.headers, family[ep.name], min(d.timeout_s, 10), USER_AGENT,
+                          clean=lambda text: one_line(redactor.text(text)), sleep=sleep,
+                          count=lambda n, name=ep.name: budget.count(name, n))
+            ip, source = ws["responder_ip"], "connection"
+            if ws["status"] != "failed" and (not ip or is_synthetic(ip)):
+                # A proxy sits in between. The DNS address is second best, and labelled as such.
+                dns = resolve_host(ep.ws_host, lookup_http, d.dns, system_resolver)
+                ip, source = next((a for a in dns["addresses"] if not is_synthetic(a)), None), "dns"
+                ws["responder_ip"] = ip
+            info = asn.lookup(ip) if ip and not is_synthetic(ip) else {}
+            job.record["ws"] = {"host": ep.ws_host, **ws, "ip_source": source if ip else None,
+                                "network": {k: info.get(k) for k in ("asn", "org", "label")}}
 
         for r in records:
             r.pop("_headers", None)
 
         failover = {"primary": cfg.failover.primary, "backups": cfg.failover.backups} if cfg.failover else None
-        analysis = analyze(records, incidents, failover, cfg.policy.count_front_door)
+        analysis = analyze_chains(records, incidents, failover, cfg.policy.count_front_door)
 
+        cluster = solana.cluster
         return {
             "schema": "fatemap.snapshot.v1",
             "tool_version": __version__,
@@ -167,7 +140,7 @@ def run_probe(
             "settings": {"samples": d.samples, "cross_check": d.cross_check, "interval_ms": d.interval_ms, "dns": d.dns,
                          "asn_sources": d.asn_sources,
                          "geo": d.geo if d.geo in ("off", "ipapi") else "file", "fail_on": cfg.policy.fail_on,
-                         "count_front_door": cfg.policy.count_front_door},
+                         "count_front_door": cfg.policy.count_front_door, "redact": d.redact},
             "cluster": {"source": cluster.source, "node_count": cluster.node_count,
                         "rpc_advertised": cluster.rpc_advertised, "error": cluster.error},
             "request_budget": {"rpc_requests": budget.total, "by_endpoint": budget.by_endpoint,

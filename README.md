@@ -1,10 +1,12 @@
 # FateMap
 
-*A shared-failure map for Solana RPC.*
+*A shared-failure map for RPC endpoints, on Solana and EVM chains.*
 
 You pay three RPC vendors and call it redundancy. But which machine actually answers each endpoint, and whose network is it sitting in?
 
 `fatemap` asks every endpoint which node is answering (`getIdentity`), finds that node in Solana's public node list (`getClusterNodes`), and maps the addresses to hosting networks. It also asks two other ways, because some providers answer `getIdentity` from one node and everything else from another. Then it tells you which of your "independent" providers would fail together.
+
+That's Solana. For Ethereum, Base, Arbitrum, BNB Chain and other EVM chains it compares front-door networks, chain IDs, block heights and routing. [EVM can't show which node answers](#evm-chains), so it tells you less there.
 
 On August 12, 2026, a routing failure at one hosting network (TeraSwitch, AS20326) took 28.83% of staked SOL offline for about 33 minutes. If your RPC providers all lean on one network like that, you want to know before the next one.
 
@@ -20,6 +22,8 @@ Needs Python 3.11 or newer.
 pipx install fatemap        # or, inside a venv: pip install fatemap
 fatemap --version
 ```
+
+Two features need an extra package: `pipx install 'fatemap[ws,sign]'` adds the [websocket check](#websockets-optional) and [signed reports](#signed-reports-optional). The Docker image has both.
 
 With Docker:
 
@@ -68,7 +72,7 @@ Running it for a trading desk or validator team? The one-page [desk runbook](htt
 | Command | What it does |
 |---|---|
 | `fatemap probe --config endpoints.yaml` | Checks every endpoint once, prints the findings and saves a snapshot. `--samples 100` looks harder. |
-| `fatemap report --out report.md` | Turns the newest snapshot in this folder into a report. `--snapshot FILE` picks another one; `--format` takes `md`, `html` or `json`. |
+| `fatemap report --out report.md` | Turns the newest snapshot in this folder into a report. `--snapshot FILE` picks another one; `--format` takes `md`, `html` or `json`. `--format json --sign` [signs it](#signed-reports-optional). |
 | `fatemap diff old.json new.json` | Shows what changed between two snapshots. |
 | `fatemap watch --config endpoints.yaml --every 6h` | Repeats the probe and prints changes to the terminal. |
 
@@ -117,7 +121,7 @@ To get a result you can rely on:
 - **Run it more than once.** Providers rotate their nodes, so one run can miss an overlap. Repeat it a few hours apart, or raise `--samples`.
 - **Run it from where your systems run.** Each probe sees the network from one location, and providers can route other regions differently.
 - **A shared node means a shared identity.** That's the same machine, or one operator's machines using one key. Either way, they can fail together.
-- **It covers read calls.** The results don't show where `sendTransaction` or websocket traffic goes. Shared power, buildings or carriers behind two different networks don't show up either.
+- **It covers read calls.** The results don't show where `sendTransaction` goes, or which node serves a websocket. Shared power, buildings or carriers behind two different networks don't show up either.
 - **The node and validator lists come from your own endpoints.** Set `cluster_source` to the one you trust most, and it's asked first.
 
 ### The cross-check
@@ -151,6 +155,85 @@ The score is a rule of thumb. Its weights are judgment calls, not measured failu
 
 The deductions are printed next to the score, which never goes below 0. There's no score unless at least two endpoints answered, because redundancy needs two of something.
 
+With endpoints on several chains, each chain gets its own score, and the headline is the lowest.
+
+## EVM chains
+
+Add `chain` to an endpoint. Without it, the endpoint is Solana, so existing configs work as they are.
+
+```yaml
+endpoints:
+  - name: base-a
+    chain: base            # solana, ethereum, base, arbitrum, bnb, or evm
+    url: ${BASE_A_URL}
+  - name: polygon-a
+    chain: evm             # any other EVM chain, plus its ID
+    chain_id: 137
+    url: ${POLYGON_A_URL}
+```
+
+| Check | What you get |
+|---|---|
+| Front door | The same DNS, network, CDN and incident checks as on Solana. Two vendors behind one network is a STRONG finding. |
+| Chain ID | CONFIRMED if an endpoint answers for another chain. If it never answers for the right one, it doesn't count as a working endpoint. |
+| Block height | Flagged if an endpoint is further behind the others than `max_block_lag` (default: about a minute of blocks), or if its block number goes backwards. |
+| Software | Flagged if one URL returns mixed `web3_clientVersion` strings, which means a pool of different nodes. |
+| Split routing | Batches of `eth_chainId` + `eth_blockNumber` + `web3_clientVersion` are compared with single calls. A difference means something else answers your batches. No difference proves little, because unrelated nodes often run the same version. |
+
+**What EVM can't show you.** Solana's `getIdentity` names the node that answers. EVM has nothing like it, so FateMap can't tell whether two vendors share a node, or where their nodes are hosted. For that reason:
+
+- the score can't go above 85;
+- a run with nothing shared exits `3` (partial), not `0`. In CI, use `--fail-on shared_asn` and treat `1` and `2` as failures. Accept `3` only if you've read what it couldn't see.
+
+**Several chains in one config.** Each chain is judged on its own, because a Base endpoint can't back up an Ethereum one. If two chains depend on the same network, that's listed as INFO. It costs no points and doesn't change the exit code. `failover` covers endpoints on one chain.
+
+## Websockets (optional)
+
+Give an endpoint a `ws_url` and FateMap also opens that websocket once, sends one read, and closes it. It uses `eth_blockNumber` on EVM. On Solana it uses `slotSubscribe` and waits for one update, because Solana's websocket has no `getSlot`.
+
+You get the handshake time, the read time, and the network of the address that answered. Two endpoints whose websockets share a network are reported, and `--fail-on shared_asn` counts that. A websocket that doesn't work makes a run exit `3` if it would have passed. The score ignores websockets.
+
+The endpoint's `headers` are sent to `ws_url` too. Redirects aren't followed. Behind a proxy the real address is hidden, so the network comes from DNS and the report says so.
+
+## Signed reports (optional)
+
+For a report that another system checks, such as a CI gate or a customer's SLA monitor:
+
+```bash
+# once: make a private key and keep it in your secret store
+python3 -c "import os, base64; print(base64.b64encode(os.urandom(32)).decode())"
+
+export FATEMAP_SIGNING_KEY='...'     # that key, or the text of an Ed25519 PEM file
+fatemap report --format json --sign --config endpoints.yaml --out signed.json
+```
+
+This prints your public key. Send it to whoever checks the reports, separately from the reports. They check one like this:
+
+```python
+import json
+from fatemap.attest import verify      # pip install 'fatemap[sign]'
+
+doc = json.load(open("signed.json", encoding="utf-8"))
+assert verify(doc, "YOUR_PUBLIC_KEY")
+```
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | `fatemap.attestation.v1` |
+| `generated_at`, `probed_at` | When it was signed, and when the probe ran (UTC). Check `probed_at`: an old snapshot can be signed today. |
+| `chain`, `chains` | The chain, or `multiple`, and the full list. |
+| `endpoints_hashed` | An ID for each endpoint, never its URL. The same key always gives the same endpoint the same ID. They're keyed hashes, so nobody can find the host by hashing a list of known providers. |
+| `shared_fate_findings` | Shared nodes, networks and metros, each with its label (CONFIRMED, STRONG, INFERRED). |
+| `asn_set`, `cdn_overlap`, `incident_matches` | Networks your endpoints depend on, CDN networks used by more than one, and past incidents on them. |
+| `exit_code`, `fail_on` | The [exit code](#exit-codes-for-ci) `probe` gave, and the level it was judged at. |
+| `report` | The same report as `--format json`, with keys and hostnames removed. |
+| `signature` | Ed25519 over everything else, as canonical JSON ([RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)), so any language can check it. |
+
+- **What a signature proves:** the key's owner signed exactly this document. It doesn't prove the readings are right. A snapshot could have been edited before it was signed, so sign where you probe.
+- **It refuses to sign** (exit `2`, and nothing is written) if it finds an unmasked secret, or if the snapshot was made with `redact: false` or by FateMap 0.1.0. Pass `--config` so it knows which secrets to look for.
+- **Your endpoint names are in it,** so pick names you're happy to share.
+- Use a key made for this. Don't reuse a wallet key.
+
 ## Exit codes (for CI)
 
 | Code | Meaning |
@@ -158,7 +241,7 @@ The deductions are printed next to the score, which never goes below 0. There's 
 | 0 | No shared fate at the level you set. |
 | 1 | Shared fate found at that level. |
 | 2 | Couldn't complete: config error, unreadable snapshot, every endpoint failed, or output refused because a secret would have leaked. |
-| 3 | Partial: nothing shared among what FateMap could see, but some endpoints were UNKNOWN, OPAQUE or only partly visible. |
+| 3 | Partial: nothing shared among what FateMap could see, but some endpoints were UNKNOWN, OPAQUE or only partly visible. That's always so for [EVM endpoints](#evm-chains). |
 
 Set the level with `--fail-on` or `policy.fail_on`. The default, `confirmed_shared_node`, ignores shared networks, so two providers on one ASN still exit 0. Use `shared_asn` to fail on those too:
 
@@ -170,7 +253,7 @@ fatemap probe --config endpoints.yaml --fail-on shared_asn
 
 ## Watching for changes
 
-Drift means an endpoint stopped or started answering, its mix of nodes changed, a node moved network, a front door changed, or a shared-fate finding appeared or cleared.
+Drift means an endpoint stopped or started answering, its mix of nodes changed, a node moved network, a front door or websocket changed, a chain ID changed, or a shared-fate finding appeared or cleared.
 
 A node mix counts as changed only if it moved by 10 percentage points or more **and** by more than sampling luck explains. Smaller differences are listed under "Not counted as drift". Some providers rotate through a large pool within minutes, so a changed mix can be normal for them. Compare several runs before you act on one.
 
@@ -188,7 +271,7 @@ FateMap finds networks with RIPEstat and Team Cymru. City lookups, and the share
 ## Privacy and safety
 
 - **It runs on your machine.** Only the lookups below leave it.
-- **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`, `getVoteAccounts`, `minimumLedgerSlot`. No transactions, no wallets.
+- **Read-only calls:** `getIdentity`, `getVersion`, `getSlot`, `getClusterNodes`, `getVoteAccounts`, `minimumLedgerSlot`. On EVM: `eth_chainId`, `eth_blockNumber`, `eth_syncing`, `web3_clientVersion`. On a Solana websocket: `slotSubscribe`, `slotUnsubscribe`. No transactions, no wallets.
 - **Third parties see IP addresses and hostnames, never URLs or keys.** RIPEstat, Team Cymru (over DNS-over-HTTPS) and Cloudflare/Google DNS-over-HTTPS receive the IPs and hostnames being looked up. Set `dns: system` to keep hostnames on your own resolver.
 - **Keys are masked.** URL paths, query strings, logins and auth headers are masked in logs, snapshots and reports. Values of 4 characters or more that come from environment variables are scrubbed wherever they appear. If one survives, FateMap refuses to write the file. Add other sensitive response headers to `redact_headers`. Setting `redact: false` turns the masking and that check off for `probe` and `watch`.
 - **Reports are made to share, snapshots aren't.** Reports show endpoint names, not hosts, unless you pass `--show-hosts`. They do include vendor IP addresses, because those are the evidence. Snapshots hold your hostnames, so they're readable only by you (on Windows, the folder's permissions apply).
@@ -197,9 +280,9 @@ FateMap finds networks with RIPEstat and Team Cymru. City lookups, and the share
 
 ## How it's built
 
-![FateMap's modules. config.py feeds probe.py, which runs the layers. Every Solana call goes through rpc.py, and all HTTP goes through fetch.py. The results go to graph.py for findings and a score, then into a snapshot that report.py and the diff read. redact.py guards the snapshot and the reports.](https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/docs/architecture.svg)
+![FateMap's modules. config.py feeds probe.py, which runs the layers. Every RPC call goes through rpc.py, and all HTTP goes through fetch.py. The results go to graph.py for findings and a score, then into a snapshot that report.py and the diff read. redact.py guards the snapshot and the reports.](https://raw.githubusercontent.com/RunTimeAdmin/fatemap/main/docs/architecture.svg)
 
-*Orange is the path your data takes. Blue dashes are helpers. The code is in `src/fatemap/`, and `cli.py` is the way in: `probe` runs the whole path, `report` and `diff` start from saved snapshots, and `watch` repeats a probe and a diff.*
+*Orange is the path your data takes. Blue dashes are helpers. The code is in `src/fatemap/`, and `cli.py` is the way in: `probe` runs the whole path, `report` and `diff` start from saved snapshots, and `watch` repeats a probe and a diff. Not drawn: `solana.py` and `evm.py`, the chain adapters `probe.py` picks from, `ws.py` for websockets and `attest.py` for signing.*
 
 ## Development
 

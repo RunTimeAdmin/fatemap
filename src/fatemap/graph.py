@@ -19,6 +19,8 @@ from __future__ import annotations
 from itertools import combinations
 from typing import Any
 
+from . import evm, ws
+from .chains import chain_label
 from .exitcodes import ExitCode
 
 W_NODE = 40.0
@@ -29,6 +31,10 @@ W_BLIND = 15.0
 
 # One getSlot per endpoint, taken back to back. ~400 ms per slot, so 150 slots is about a minute.
 SLOT_LAG_WARN = 150
+
+# EVM can't show which node answers, so "nothing flagged" there means "nothing seen", like a hidden Solana node.
+# This is the only place that decides it: ExitCode.CLEAN here would make such a run pass.
+EVM_UNFLAGGED = ExitCode.PARTIAL
 
 STRONG_LEVELS = {"CONFIRMED", "STRONG"}
 
@@ -148,8 +154,8 @@ def asn_overlap(a: dict, b: dict, asns: set[int], count_front: bool) -> float:
     home = {i["identity"]: (i.get("backend") or {}).get("asn") for e in (a, b)
             for i in [*e.get("identities", []), *cross_nodes(e)] if i.get("location_label") != "INFERRED"}
     best = 0.0
-    for va in _views(a):
-        for vb in _views(b):
+    for va in _views(a) or [{}]:  # no node names (EVM): the front doors still count
+        for vb in _views(b) or [{}]:
             total = 0.0
             for asn in asns:
                 sa, sb = (1.0 if asn in front else sum(s for i, s in v.items() if home.get(i) == asn)
@@ -189,6 +195,7 @@ def exposure(primary: dict, backup: dict, count_front: bool) -> dict[str, Any]:
             "cross_asn_share": round(sum(i["share"] for i in cross if i["identity"] in p_ids
                                          or (not is_validator(i) and (i.get("backend") or {}).get("asn") in p_asns)), 4)
             if cross else None,
+            **({"nodes_unseen": True} if backup.get("evm") else {}),  # EVM: node_share can only ever be 0
             "asn_via": how,  # endpoint name -> "front door", "backend" or both
             "checked": primary.get("status") == "ok" and backup.get("status") == "ok",
             "asn_complete": asn_share >= 1.0 or visibility(primary) == visibility(backup) == "VISIBLE"}
@@ -394,6 +401,8 @@ def analyze(
         for flag in (e.get("front_door") or {}).get("dns_flags", []):
             findings.append({"level": "INFO", "type": "dns_flag", "endpoints": [e["name"]], "detail": f"{e['name']}: {flag}."})
         vis = visibility(e)
+        if e.get("status") == "wrong_chain":
+            continue  # evm.findings() says so
         if vis == "UNKNOWN":
             err = (e.get("errors") or [{}])[0]
             why = err.get("message") or (f"HTTP {err.get('http_status')}" if err.get("http_status") else "no answer")
@@ -405,8 +414,9 @@ def analyze(
             err = (e.get("errors") or [{}])[0]
             why = err.get("message") or f"HTTP {err.get('http_status')}"
             findings.append({"level": "UNKNOWN", "type": "failed_samples", "endpoints": [e["name"]],
-                             "detail": f"{e['name']} answered only {answered} of {attempted} getIdentity calls ({why}). "
-                                       f"Its shares are based on those {answered}; treat them as rough."})
+                             "detail": f"{e['name']} answered only {answered} of {attempted} {'eth_blockNumber' if e.get('evm') else 'getIdentity'} "
+                                       f"calls ({why})."
+                                       + ("" if e.get("evm") else f" Its shares are based on those {answered}; treat them as rough.")})
         if any(i.get("in_cluster", False) is None for i in e.get("identities", [])):
             findings.append({"level": "UNKNOWN", "type": "no_node_list", "endpoints": [e["name"]],
                              "detail": f"No endpoint returned the public node list, so {e['name']}'s nodes could not be "
@@ -441,7 +451,7 @@ def analyze(
             findings.append({"level": "INFERRED", "type": "location_clue", "endpoints": [e["name"]],
                              "detail": f"{e['name']} sent header {c['header']}: {c['value']}. A vendor hint, not proof."})
         if len(e.get("versions", [])) > 1:
-            vs = ", ".join(v.get("solana-core") or "?" for v in e["versions"])
+            vs = ", ".join(v.get("solana-core") or v.get("client") or "?" for v in e["versions"])
             findings.append({"level": "INFERRED", "type": "pool", "endpoints": [e["name"]],
                              "detail": f"{e['name']} returned mixed software versions ({vs}): a pool of different nodes."})
         lag = e.get("slot_lag")
@@ -449,6 +459,10 @@ def analyze(
             findings.append({"level": "INFO", "type": "slot_lag", "endpoints": [e["name"]], "slot_lag": lag,
                              "detail": f"{e['name']} was {lag} slots (about {round(lag * 0.4)} s) behind the freshest "
                                        f"endpoint when sampled. A stale backup fails you quietly. One sample, so recheck."})
+
+    findings += evm.findings(endpoints)
+    findings += ws.findings(endpoints, count_front, [(f["asn"], set(f["endpoints"])) for f in findings
+                                                     if f["type"] == "shared_asn" and f["level"] in STRONG_LEVELS])
 
     # 6. Failover exposure.
     failover_out = None
@@ -510,6 +524,59 @@ def analyze(
         "largest_shared_group": largest,
         "summary": summary_lines(endpoints, findings, failover_out, largest),
     }
+
+
+def analyze_chains(
+    endpoints: list[dict],
+    incidents: dict[int, list[dict]] | None = None,
+    failover: dict | None = None,
+    count_front: bool = True,
+) -> dict[str, Any]:
+    """analyze(), once per chain. A Base endpoint can't back up an Ethereum one, so overlap between chains is
+    reported but costs nothing: a vendor you use on two chains would otherwise always count against you.
+    """
+    groups: dict[str, list[dict]] = {}
+    for e in endpoints:
+        groups.setdefault(chain_label(e), []).append(e)
+    if len(groups) < 2:
+        return analyze(endpoints, incidents, failover, count_front)
+    parts = {label: analyze(eps, incidents, failover if failover and any(e["name"] == failover["primary"] for e in eps) else None,
+                            count_front) for label, eps in groups.items()}
+    findings = [{**f, "chain": label, "detail": f"({label}) {f['detail']}"} for label, a in parts.items() for f in a["findings"]]
+    across = _across_chains(groups, count_front)
+    scores = {label: a["score"] for label, a in parts.items()}
+    lowest = min((x for x in scores if scores[x]["value"] is not None), key=lambda x: scores[x]["value"], default=None)
+    return {
+        "findings": findings + across,
+        "score": {**scores[lowest], "chain": lowest} if lowest else
+                 {**next(iter(scores.values())), "reason": "no chain has two endpoints that answer"},
+        "scores_by_chain": scores,
+        "failover": next((a["failover"] for a in parts.values() if a["failover"]), None),
+        "largest_shared_group": max((a["largest_shared_group"] for a in parts.values() if a["largest_shared_group"]),
+                                    key=lambda g: len(g["endpoints"]), default=None),
+        "summary": [f"{label}: {line}" for label, a in parts.items() for line in a["summary"]] + [f["detail"] for f in across],
+    }
+
+
+def _across_chains(groups: dict[str, list[dict]], count_front: bool) -> list[dict]:
+    """Networks that more than one chain depends on. INFO: true, but not a lack of redundancy."""
+    seen: dict[int, dict[str, list[str]]] = {}
+    org: dict[int, str] = {}
+    for label, eps in groups.items():
+        for e in (e for e in eps if e.get("status") == "ok"):
+            for asn, roles in asn_deps(e, count_front).items():
+                if reached_by(roles):
+                    seen.setdefault(asn, {}).setdefault(label, []).append(e["name"])
+            for info in [*(e.get("front_door") or {}).get("asn_info", []),
+                         *((i.get("backend") or {}) for i in [*e.get("identities", []), *cross_nodes(e)])]:
+                if info.get("asn") and info.get("org"):
+                    org.setdefault(info["asn"], info["org"])
+    return [{"level": "INFO", "type": "cross_chain_network", "endpoints": [n for names in by.values() for n in names],
+             "asn": asn, "org": org.get(asn, "unknown org"), "chains": sorted(by),
+             "detail": f"{len(by)} of your {len(groups)} chains depend on AS{asn} ({org.get(asn, 'unknown org')}): "
+                       + "; ".join(f"{label} through {', '.join(names)}" for label, names in by.items())
+                       + ". One outage there can reach all of them."}
+            for asn, by in sorted(seen.items()) if len(by) > 1]
 
 
 def _node_list(nodes: list[dict]) -> str:
@@ -608,16 +675,32 @@ def summary_lines(endpoints: list[dict], findings: list[dict], failover: dict | 
         if f["type"] == "shared_asn" and f["level"] in STRONG_LEVELS:
             lines.append(f"{len(f['endpoints'])} of your {len(endpoints)} endpoints depend on AS{f['asn']} ({f['org']})"
                          f"{_how({n: reached_by(r) for n, r in f['roles'].items()})}.")
+        if f["type"] == "chain_mismatch":
+            lines.append(f"{' and '.join(f['endpoints'])}: wrong or mixed chain IDs. Fix this first; an endpoint on another "
+                         f"chain is no backup.")
+        if f["type"] == "split_routing":
+            lines.append(f"{f['endpoints'][0]} answers batches from something other than what answers single calls.")
+        if f["type"] == "block_lag":
+            lines.append(f"{f['endpoints'][0]} was at least {f['block_lag']} blocks behind.")
+        if f["type"] == "no_node_identity":
+            names = f["endpoints"]
+            lines.append(f"EVM hides which node answers, so {', '.join(names)} could still share one." if len(names) > 1 else
+                         f"EVM hides which node answers for {names[0]}.")
+        if f["type"] == "ws_failed":
+            lines.append(f"{f['endpoints'][0]}'s websocket could not be checked.")
+        if f["type"] == "shared_ws_asn":
+            lines.append(f"The websockets of {', '.join(f['endpoints'])} are on one network, AS{f['asn']} ({f['org']}).")
         if f["type"] == "incident_network":
             name, net = f["endpoints"][0], f"AS{f['asn']} ({f['incident'].get('name')})"
             lines.append((f"{name} may depend on {net}, " if f["level"] == "INFERRED" else
                           f"{name}'s front door is on {net}, " if f["via"] == "front door" else f"{name} runs on {net}, ") +
                          f"the network behind the {f['incident'].get('date')} incident.")
-    unknown = [e["name"] for e in endpoints if visibility(e) == "UNKNOWN"]
+    unknown = [e["name"] for e in endpoints if visibility(e) == "UNKNOWN" and e.get("status") != "wrong_chain"]
     no_list = any(f["type"] == "no_node_list" for f in findings)
     # A fixed validator name already has its own line above.
     fixed = {f["endpoints"][0] for f in findings if f["type"] == "validator_identity"}
-    opaque = [] if no_list else [e["name"] for e in endpoints if visibility(e) == "OPAQUE" and e["name"] not in fixed]
+    opaque = [] if no_list else [e["name"] for e in endpoints if visibility(e) == "OPAQUE" and e["name"] not in fixed
+                                 and not e.get("evm")]
     if unknown:
         lines.append(f"{len(unknown)} endpoint{'s' if len(unknown) > 1 else ''} could not be checked: {', '.join(unknown)}.")
     if no_list:
@@ -641,11 +724,14 @@ def exit_code(endpoints: list[dict], findings: list[dict], fail_on: str) -> Exit
     types = {
         "confirmed_shared_node": lambda f: f["type"] == "shared_node",
         "shared_asn": lambda f: f["type"] == "shared_node"
-        or (f["type"] == "shared_asn" and f["level"] in STRONG_LEVELS),
-        "any_inferred": lambda f: f["type"] in ("shared_node", "shared_asn", "shared_metro", "shared_fingerprint"),
+        or (f["type"] in ("shared_asn", "shared_ws_asn") and f["level"] in STRONG_LEVELS),
+        "any_inferred": lambda f: f["type"] in ("shared_node", "shared_asn", "shared_ws_asn", "shared_metro", "shared_fingerprint"),
     }
     if any(types[fail_on](f) for f in findings):
         return ExitCode.SHARED
-    if any(visibility(e) in ("UNKNOWN", "OPAQUE", "PARTIAL") for e in endpoints):
+    evm_ok = [e for e in endpoints if e.get("evm") and e.get("status") == "ok"]
+    if any(visibility(e) in ("UNKNOWN", "OPAQUE", "PARTIAL") for e in endpoints if e not in evm_ok):
         return ExitCode.PARTIAL
-    return ExitCode.CLEAN
+    if any(f["type"] in ("chain_mismatch", "chain_unverified", "ws_failed") for f in findings):
+        return ExitCode.PARTIAL
+    return EVM_UNFLAGGED if evm_ok else ExitCode.CLEAN
