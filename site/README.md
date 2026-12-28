@@ -10,6 +10,8 @@ The source of [fatemap.dev](https://fatemap.dev): one static page, no build step
 - `how.js`: the 3D "How it works" diagram. Plain JavaScript; the example it shows is a block of data at the top.
 - `vendor/three.min.js`: our own copy of [three.js](https://threejs.org) 0.186.1 (MIT, see `vendor/three-LICENSE.txt`), cut down to the parts `how.js` uses.
 - `how-it-works.svg`: the still version. The page shows it when a visitor prefers reduced motion or has no JavaScript or WebGL, and the main README uses it too.
+- `sitemap.xml`: the list of pages for search engines. Update `lastmod` when the page's content changes, and add a `<url>` block for each new page.
+- `robots.txt`: lets every crawler in and points to the sitemap.
 - `og.png`: 1280x640 social preview image, used for Open Graph/Twitter cards and as the GitHub social preview.
 
 ## Preview it
