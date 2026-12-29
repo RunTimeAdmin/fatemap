@@ -25,9 +25,9 @@ Recommended: in the GitHub repo, go to Settings > Environments > New environment
 
 ### Each release
 
-1. Change `__version__` in `src/fatemap/__init__.py` (the only place the version lives) and merge it to `main`. The first release, 0.1.0, is already set.
+1. Change `__version__` in `src/fatemap/__init__.py` (the only place the version lives) and merge it to `main`.
 2. Check that CI on `main` is green.
-3. Open [a new release](https://github.com/RunTimeAdmin/fatemap/releases/new). Create the tag `v` + the version, such as `v0.1.0`, on `main`, then click **Publish release**.
+3. Open [a new release](https://github.com/RunTimeAdmin/fatemap/releases/new). Create the tag `v` + the version, such as `v0.2.0`, on `main`, then click **Publish release**.
 4. Watch the [Publish workflow](https://github.com/RunTimeAdmin/fatemap/actions/workflows/publish.yml). It builds, tests and uploads. If the tag and version don't match, it stops before uploading.
 5. Check it from a clean environment: `pipx install fatemap`, then `fatemap --version`.
 
