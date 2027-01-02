@@ -172,6 +172,7 @@ footer p { max-width: none; margin: 0 0 6px; }
 @media (max-width: 640px) {
   .wrap { padding-inline: 16px; }
   nav a { margin-left: 14px; font-size: 15px; }
+  nav a[href="#privacy"] { display: none; }
   .two, .key { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .ask { font-size: 20px; min-height: 5.2em; margin-bottom: 8px; }
   .plates { gap: 8px; }
