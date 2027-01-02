@@ -10,4 +10,6 @@ The last two show why one run isn't enough: same setup, different answer. Provid
 
 Those two also come from an earlier version without the cross-check, so don't compare their scores with the first one. Where they say "traffic", read "`getIdentity` samples". Their country codes show where an address block is registered, not where the server is.
 
+For which free endpoints share a front-door network today, see [live.fatemap.dev/rpc](https://live.fatemap.dev/rpc). It looks at front doors only, not the nodes behind them.
+
 To make your own, see the [quick start](../README.md#quick-start).
