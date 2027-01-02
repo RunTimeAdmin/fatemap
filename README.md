@@ -2,6 +2,8 @@
 
 *A shared-failure map for RPC endpoints, on Solana and EVM chains.*
 
+FateMap is a command-line tool you run against your own endpoints, plus a free [live page](https://live.fatemap.dev) for Solana that needs no install.
+
 You pay three RPC vendors and call it redundancy. But which machine actually answers each endpoint, and whose network is it sitting in?
 
 `fatemap` asks every endpoint which node is answering (`getIdentity`), finds that node in Solana's public node list (`getClusterNodes`), and maps the addresses to hosting networks. It also asks two other ways, because some providers answer `getIdentity` from one node and everything else from another. Then it tells you which of your "independent" providers would fail together.
