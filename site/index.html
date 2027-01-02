@@ -24,6 +24,7 @@
   <header class="top wrap">
     <a class="brand" href="/">fate<span>map</span></a>
     <nav>
+      <a href="https://live.fatemap.dev">Live status</a>
       <a href="#how">How it works</a>
       <a href="#privacy">Privacy</a>
       <a href="https://github.com/RunTimeAdmin/fatemap">GitHub</a>
@@ -203,10 +204,10 @@ fatemap report --out report.md</pre>
     <section id="privacy">
 <div class="wrap">
       <h2>Self-hosted. Your endpoint list stays yours.</h2>
-      <p>Your RPC URLs often carry API keys, and your provider mix is nobody's business. So there's no FateMap server to send them to.</p>
+      <p>Your RPC URLs often carry API keys, and your provider mix is nobody's business. So the tool never sends them to us.</p>
       <div class="two">
         <ul class="clean">
-          <li><b>Runs on your machine.</b> No account, no telemetry, no hosted service.</li>
+          <li><b>Runs on your machine.</b> No account, no telemetry, nothing sent back to us.</li>
           <li><b>Read-only calls only:</b> <code>getIdentity</code>, <code>getVersion</code>, <code>getSlot</code>, <code>getClusterNodes</code>, <code>getVoteAccounts</code>, <code>minimumLedgerSlot</code>. On EVM: <code>eth_chainId</code>, <code>eth_blockNumber</code>, <code>eth_syncing</code>, <code>web3_clientVersion</code>. On a Solana websocket: <code>slotSubscribe</code>, <code>slotUnsubscribe</code>. No transactions, no wallets.</li>
           <li><b>Redaction everywhere.</b> URL paths, query strings and auth headers are masked in logs, snapshots and reports. If a secret survives, the tool refuses to write the output.</li>
         </ul>
@@ -250,6 +251,7 @@ fatemap report --out report.md</pre>
   </main>
 
   <footer class="wrap">
+    <p><a href="https://live.fatemap.dev">FateMap Live</a> is our separate status page for Solana and a few public RPC endpoints. It gets nothing from the tool.</p>
     <p>FateMap is an independent open-source project, not affiliated with any blockchain, foundation or RPC provider named here. Provider names describe one probe of free public endpoints on one day; results change as pools rotate.</p>
     <p>Built by David Cooper, CCIE #14019 · <a href="https://runtimeadmin.com">runtimeadmin.com</a> · <a href="https://x.com/defiauditccie">@defiauditccie</a> · Apache-2.0</p>
   </footer>
