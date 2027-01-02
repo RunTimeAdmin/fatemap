@@ -14,6 +14,12 @@ On August 12, 2026, a routing failure at one hosting network (TeraSwitch, AS2032
 
 *Invented example. [fatemap.dev](https://fatemap.dev/#how) has a 3D version you can turn and break.*
 
+## Look at the free endpoints first
+
+[live.fatemap.dev/rpc](https://live.fatemap.dev/rpc) shows, without installing anything, which of six free Solana endpoints share a front-door network. It looks them up once a day for nine regions, and lists a change once it has held for three daily runs in a row. The same page shows the latency and uptime of two public endpoints, checked every 30 seconds, and the [front page](https://live.fatemap.dev) covers the health of Solana itself.
+
+It only sees front doors, so two endpoints that look separate there can still share a node. It also says nothing about your own or paid endpoints. That's what the CLI is for. The two are separate: nothing you probe is sent to the live page.
+
 ## Install
 
 Needs Python 3.11 or newer.
@@ -119,7 +125,7 @@ Here, `publicnode` and `pocket` returned the same node identity. On its own that
 To get a result you can rely on:
 
 - **Run it more than once.** Providers rotate their nodes, so one run can miss an overlap. Repeat it a few hours apart, or raise `--samples`.
-- **Run it from where your systems run.** Each probe sees the network from one location, and providers can route other regions differently.
+- **Run it from where your systems run.** Each probe sees the network from one location, and providers can route other regions differently. For the free endpoints, the [live page](https://live.fatemap.dev/rpc) compares front doors across nine regions.
 - **A shared node means a shared identity.** That's the same machine, or one operator's machines using one key. Either way, they can fail together.
 - **It covers read calls.** The results don't show where `sendTransaction` goes, or which node serves a websocket. Shared power, buildings or carriers behind two different networks don't show up either.
 - **The node and validator lists come from your own endpoints.** Set `cluster_source` to the one you trust most, and it's asked first.

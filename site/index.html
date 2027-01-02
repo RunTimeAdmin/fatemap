@@ -107,7 +107,7 @@ FINDINGS <span class="c">(trimmed)</span>
               answer getIdentity (batched calls failed).
 
 Redundancy score: <span class="warn">70 / 100</span>  <span class="c">(v0.1 heuristic; weights not yet validated)</span></pre>
-      <p class="muted small">Pools rotate, so repeat runs give different answers. Raise the sample count before you trust a quiet result. These were free public endpoints; paid plans can route differently, so run it against your own URLs.</p>
+      <p class="muted small">Pools rotate, so repeat runs give different answers. Raise the sample count before you trust a quiet result. These were free public endpoints; paid plans can route differently, so run it against your own URLs. For a daily look at which free endpoints share a front-door network, see <a href="https://live.fatemap.dev/rpc">FateMap Live</a>.</p>
 </div>
 </div>
     </section>
@@ -251,7 +251,7 @@ fatemap report --out report.md</pre>
   </main>
 
   <footer class="wrap">
-    <p><a href="https://live.fatemap.dev">FateMap Live</a> is our separate status page for Solana and a few public RPC endpoints. It gets nothing from the tool.</p>
+    <p><a href="https://live.fatemap.dev">FateMap Live</a> is our separate status page for Solana. Its <a href="https://live.fatemap.dev/rpc">RPC page</a> checks two public endpoints every 30 seconds and, once a day, which of six free ones share a front-door network. It gets nothing from the tool.</p>
     <p>FateMap is an independent open-source project, not affiliated with any blockchain, foundation or RPC provider named here. Provider names describe one probe of free public endpoints on one day; results change as pools rotate.</p>
     <p>Built by David Cooper, CCIE #14019 · <a href="https://runtimeadmin.com">runtimeadmin.com</a> · <a href="https://x.com/defiauditccie">@defiauditccie</a> · Apache-2.0</p>
   </footer>
